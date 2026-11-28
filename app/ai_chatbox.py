@@ -25,7 +25,7 @@ import pandas as pd
 # ── Anthropic client (key read from env) ──────────────────────────────────────
 
 client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
-MODEL  = "claude-haiku-4-5-20251001"       # alternative - claude-opus-4-20250514
+MODEL  = "claude-haiku-5-5"
 
 
 # ── Context builders ──────────────────────────────────────────────────────────
@@ -211,9 +211,23 @@ def ask_ai(
 
     response = client.messages.create(
         model=MODEL,
-        max_tokens=1024,
+        max_tokens=5000,                   # thinking counts toward this cap
+        output_config={"effort": "low"},   # Haiku 5.5 defaults to "medium"
         system=full_system,
         messages=messages,
     )
 
-    return response.content[0].text
+    if response.stop_reason == "refusal":
+        return ("Sorry, I can't help with that request. "
+                "Try rephrasing your question about your team or free agents.")
+
+    # Haiku 5.5 thinks by default, so the reply can start with thinking blocks;
+    # keep only the text blocks.
+    reply = "".join(b.text for b in response.content if b.type == "text").strip()
+
+    if not reply:
+        if response.stop_reason == "max_tokens":
+            return "The answer ran out of room before it finished. Try a narrower question."
+        return "I didn't get a reply that time. Please try again."
+
+    return reply
