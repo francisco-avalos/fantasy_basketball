@@ -429,8 +429,9 @@ def weakest_rostered(league, comp_window, roles):
         return None
     z = tp.zscores(tp.player_totals(games))['TOTAL']
     best = None
-    if league == 'ESPN' and roles and not tp.ESPN_POSITIONS.empty:
-        roster_roles = {n: (r or set()) for n, r in zip(tp.ESPN_POSITIONS['name'], tp.ESPN_POSITIONS['roles'])}
+    pos_roster = tp.POSITION_ROSTER.get(league)
+    if roles and pos_roster is not None and not pos_roster.empty:
+        roster_roles = {n: (r or set()) for n, r in zip(pos_roster['name'], pos_roster['roles'])}
         for pos in roles:
             cands = z[[n for n in z.index if pos in roster_roles.get(n, set())]]
             if not cands.empty and (best is None or cands.min() < best[2]):

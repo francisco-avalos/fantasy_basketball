@@ -728,8 +728,14 @@ per-game stat where longer games count more, **not** production per minute. The 
 - **Injury chip:** today's `nba_injury_status` wins. ESPN "active" means healthy even when an episode is
   still open in the transaction log, as in `points_forecast`.
 - **Player drawer:** compares the player with the weakest rostered player (lowest `tp.zscores` TOTAL) at one
-  of his positions, per game over the same window. Prior / all seasons fall back to season to date. Yahoo
-  has no positions, so it compares with the weakest player overall.
+  of his positions, per game over the same window. Prior / all seasons fall back to season to date.
+  - Both leagues compare by position. `weakest_rostered()` reads the roster's positions from
+    `tp.POSITION_ROSTER[league]`, the frames behind page 3's Position depth chart. Yahoo uses ESPN's
+    eligibility applied to the Yahoo roster.
+  - It falls back to the weakest player overall when no rostered player shares a position with him.
+  - ⚠️ `screener.py` reads `tp.POSITION_ROSTER` directly: rename it in both files. It used to be
+    `tp.ESPN_POSITIONS`, and renaming it only in `team_performance.py` broke the ESPN screener with a 500
+    on 2026-12-02.
 - **Clicks:** header sorts and row clicks are pattern-matching ids (`fa-sort`, `fa-row`). Re-rendered
   components arrive with `n_clicks=0` and are ignored, the same trick as `tp.select_out_player`.
 
