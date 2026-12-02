@@ -4,7 +4,7 @@ team_performance.py
 The Current Team Performance page (page 3, /apps/team-performance): data prep,
 figure builders, the tabbed layout and its callbacks.
 
-    Team overview  - player x category value heatmap, position depth (ESPN),
+    Team overview  - player x category value heatmap, position depth,
                      minute-weighted production, share of team, weekly trend
     Player detail  - game-by-game spread, small multiples, hot / cold table
     Injuries       - my players currently out (each linked to its survival curve),
@@ -144,13 +144,21 @@ STATUS = {'ESPN': _extra['espn_status_df'], 'Yahoo': _extra['yahoo_status_df']}
 ROSTER = {lg: _roster(STATUS[lg], GAMES[lg]) for lg in GAMES}
 COLORS = {lg: {n: PALETTE[i % len(PALETTE)] for i, n in enumerate(ROSTER[lg])} for lg in GAMES}
 
-# Position depth: lineup slots in my ESPN league (lineupSlotCounts; bench and IR don't count).
-POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C', 'UTIL']
-SLOTS = {'PG': 1, 'SG': 1, 'SF': 1, 'PF': 1, 'C': 1, 'UTIL': 5}
+# Position depth: lineup slots in my ESPN/Yahoo league (lineupSlotCounts; bench and IR don't count).
+# POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C', 'UTIL']
+POSITIONS = {
+    'ESPN': ['PG', 'SG', 'SF', 'PF', 'C', 'UTIL'],
+    'Yahoo': ['PG', 'SG', 'SF', 'PF', 'C', 'UTIL']
+}
+# SLOTS = {'PG': 1, 'SG': 1, 'SF': 1, 'PF': 1, 'C': 1, 'UTIL': 5}
+SLOTS = {
+    'ESPN': {'PG': 1, 'SG': 1, 'SF': 1, 'PF': 1, 'C': 1, 'UTIL': 5},
+    'Yahoo': {'PG': 1, 'SG': 1, 'SF': 1, 'PF': 1, 'C': 1, 'UTIL': 2}
+}
 
 
-def _positions(status_df, pos_df):
-    """My ESPN roster: name, injured flag, status label and the set of base positions (PG..C)
+def _positions(status_df, pos_df, positions):
+    """My roster: name, injured flag, status label and the set of base positions (PG..C)
     each player can play. Every rostered player can play UTIL, even without a positions row.
     Injured = any fantasy status that isn't healthy, so day-to-day counts as injured."""
     if status_df is None or status_df.empty or 'name' not in status_df:
@@ -165,14 +173,20 @@ def _positions(status_df, pos_df):
     if pos_df is not None and not pos_df.empty:
         for n, r in zip(pos_df['name'], pos_df['player_roles']):
             try:
-                roles[n] = set(ast.literal_eval(r)) & set(POSITIONS)
+                roles[n] = set(ast.literal_eval(r)) & set(positions)
             except (ValueError, SyntaxError):
                 pass
     out['roles'] = out['name'].map(lambda n: roles.get(n))
     return out.sort_values(['injured', 'name']).reset_index(drop=True)
 
 
-ESPN_POSITIONS = _positions(STATUS['ESPN'], _extra.get('espn_positions_df'))
+# ESPN_POSITIONS = _positions(STATUS['ESPN'], _extra.get('espn_positions_df'))
+POSITION_ROSTER = {
+    'ESPN': _positions(STATUS['ESPN'], _extra.get('espn_positions_df'),
+        POSITIONS['ESPN']),
+    'Yahoo': _positions(STATUS['Yahoo'], _extra.get('yahoo_positions_df'),
+        POSITIONS['Yahoo']),
+}
 
 
 def player_totals(df):
@@ -337,53 +351,58 @@ def fig_value_heatmap(df, league, window):
     return style_fig(fig, 36 * len(rows) + 70, dict(l=10, r=30, t=40, b=10))
 
 
-def fig_position_depth(include_injured):
-    """How many of my ESPN players can fill each lineup slot, one block per player.
+def fig_position_depth(league, include_injured):
+    """How many of my players can fill each lineup slot, one block per player.
     A player counts at every position they're eligible for; the tick marks the slots to fill."""
-    roster = ESPN_POSITIONS if include_injured else ESPN_POSITIONS[~ESPN_POSITIONS['injured']]
+    # roster = ESPN_POSITIONS if include_injured else ESPN_POSITIONS[~ESPN_POSITIONS['injured']]
+    roster = POSITION_ROSTER[league]
+    roster = roster if include_injured else roster[~roster['injured']]
+    positions, slots = POSITIONS[league], SLOTS[league]
+
     if roster.empty:
-        return empty_fig('No ESPN roster loaded (run pipeline.my_team_stats).', 300)
+        return empty_fig(f'No {league} roster loaded (run pipeline.my_team_stats).', 300)
 
     def eligible(roles, pos):
         return pos == 'UTIL' or (roles is not None and pos in roles)
 
     fig = go.Figure()
     for _, r in roster.iterrows():   # one trace per player, in the same order on every row
-        ys = [pos for pos in POSITIONS if eligible(r['roles'], pos)]
+        ys = [pos for pos in positions if eligible(r['roles'], pos)]
         fig.add_trace(go.Bar(
             x=[1] * len(ys), y=ys, orientation='h', name=r['name'],
-            marker=dict(color=COLORS['ESPN'].get(r['name'], MUTED), line=dict(color='#161b27', width=2),
+            marker=dict(color=COLORS[league].get(r['name'], MUTED), line=dict(color='#161b27', width=2),
                         opacity=0.5 if r['injured'] else 0.92,
                         pattern=dict(shape='/' if r['injured'] else '', fgcolor=TXT, fgopacity=1,
                                      size=7, solidity=0.35)),
             text=r['name'].split(' ')[-1], textposition='inside', insidetextanchor='middle',
             textfont=dict(color=TXT if r['injured'] else '#0f1117', size=11), constraintext='inside',
             hovertemplate=f"{r['name']} · {r['status']}<br>%{{y}}<extra></extra>"))
-    counts = {pos: sum(eligible(ro, pos) for ro in roster['roles']) for pos in POSITIONS}
-    for pos in POSITIONS:
+    counts = {pos: sum(eligible(ro, pos) for ro in roster['roles']) for pos in positions}
+    for pos in positions:
         fig.add_annotation(x=counts[pos], y=pos, text=str(counts[pos]), xanchor='left', xshift=8,
                            showarrow=False, font=dict(color=MUTED, size=12))
-        i = POSITIONS.index(pos)   # slot tick, on the category's numeric position
-        fig.add_shape(type='line', x0=SLOTS[pos], x1=SLOTS[pos], y0=i - 0.42, y1=i + 0.42,
+        i = positions.index(pos)   # slot tick, on the category's numeric position
+        fig.add_shape(type='line', x0=slots[pos], x1=slots[pos], y0=i - 0.42, y1=i + 0.42,
                       line=dict(color=TXT, width=2), layer='above')
     fig.update_layout(barmode='stack', bargap=0.28)
-    fig.update_xaxes(visible=False, range=[0, len(ESPN_POSITIONS) + 1])
-    fig.update_yaxes(categoryorder='array', categoryarray=POSITIONS, autorange='reversed', showgrid=False,
+    fig.update_xaxes(visible=False, range=[0, len(POSITION_ROSTER[league]) + 1])
+    fig.update_yaxes(categoryorder='array', categoryarray=positions, autorange='reversed', showgrid=False,
                      ticks='', ticksuffix='  ', tickfont=dict(size=13, color=TXT))
-    return style_fig(fig, 46 * len(POSITIONS) + 30, dict(l=10, r=10, t=10, b=10))
+    return style_fig(fig, 46 * len(positions) + 30, dict(l=10, r=10, t=10, b=10))
 
 
-def position_depth_sub(include_injured):
-    r = ESPN_POSITIONS
+def position_depth_sub(league, include_injured):
+    r = POSITION_ROSTER[league]
     n_inj = int(r['injured'].sum())
     parts = ['Each block is one player, in their colour on this page',
-             '│ = lineup slots to fill (1 each, UTIL 5)']
+             # '│ = lineup slots to fill (1 each, UTIL 5)',
+             '│ = lineup slots to fill (' + ', '.join(f'{p} {n}' for p, n in SLOTS[league].items()) + ')']
     if n_inj:
         names = ', '.join(r.loc[r['injured'], 'name'])
         parts.append(f'hatched = injured ({names})' if include_injured else f'{n_inj} injured excluded ({names})')
     missing = r.loc[r['roles'].isna(), 'name'].tolist()
     if missing:
-        parts.append('no ESPN position data for ' + ', '.join(missing) + ' (counted at UTIL only)')
+        parts.append('no position data for ' + ', '.join(missing) + ' (counted at UTIL only)')
     return ' · '.join(parts)
 
 
@@ -964,7 +983,7 @@ def _tab_overview():
               sub='Cell = per-game stat (FG% / FT% / 3P% = makes ÷ attempts). Colour = z-score vs league '
                   f'rotation players ({BASELINE_MIN_MPG}+ MPG, season to date); percentage colours are '
                   'volume-weighted; TO inverted so green is good. Sorted by total value.'),
-        _section('Position depth', 'How many of my ESPN players can fill each lineup slot, and who they are',
+        _section('Position depth', 'How many of my players can fill each lineup slot, and who they are',
                  _control('Injured players:', dcc.RadioItems(
                      id='tp-depth-injured', value='exclude', inline=True, className='tp-segmented',
                      options=[{'label': 'Exclude', 'value': 'exclude'}, {'label': 'Include', 'value': 'include'}]))),
@@ -1043,12 +1062,11 @@ def update_overview(league, window, lab):
 
 @app_inst.callback(
     Output('tp-depth', 'figure'), Output('tp-depth-sub', 'children'),
-    Input('tp-depth-injured', 'value'),
+    Input('tp-league', 'value'), Input('tp-depth-injured', 'value'),
 )
-def update_position_depth(choice):
-    # ESPN only for now: the page's league filter doesn't apply (Yahoo has no position data yet)
+def update_position_depth(league, choice):
     include = choice == 'include'
-    return fig_position_depth(include), position_depth_sub(include)
+    return fig_position_depth(league, include), position_depth_sub(league, include)
 
 
 @app_inst.callback(

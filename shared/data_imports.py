@@ -321,6 +321,17 @@ FROM basketball.espn_player_positions p
 JOIN basketball.live_espn_players l ON l.name = p.player_name;
 '''
 
+# Yahoo position eligibility for my roster: player_roles is ESPN's eligibleSlots as a Python list literal,
+# e.g. "['PG', 'SG', 'G', 'UT', 'BE', 'IR']", written by pipeline/espn_player_positions.py.
+# Temporary fix
+yahoo_positions_qry='''
+SELECT l.name AS name, p.player_roles
+FROM basketball.espn_player_positions p
+JOIN basketball.live_yahoo_players l ON IF(l.name = 'Jaren Jackson Jr.', 'Jaren Jackson', l.name) = p.player_name;
+'''
+
+
+
 # Every active ESPN player's eligibility (names in the live-table spelling, suffixes stripped), for the
 # screener's position column; matched to free agents with shared.my_functions.name_key.
 all_positions_qry='''
@@ -437,6 +448,7 @@ def team_performance_data(connection):
         # note -> taxonomy labels written by pipeline/injury_mapping.py (empty before the 2026-11-08 migration)
         'injury_notes_df':  fetch(injury_notes_qry),
         'espn_positions_df': fetch(espn_positions_qry),
+        'yahoo_positions_df': fetch(yahoo_positions_qry),
         'injury_refit_df':  fetch(injury_refit_qry),
         'injury_health_df': fetch(injury_health_qry),
         'player_curves_df': fetch(injury_player_curves_qry),

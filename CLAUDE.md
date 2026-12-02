@@ -642,17 +642,27 @@ ESPN/Yahoo + window season/30/14/7 days, both global) plus `tabs_body()`:
   ranked on volume-weighted impact (makes − league% × attempts) and TO is
   inverted. Below it, under one category picker: minute-weighted production,
   share of team for the latest week, and the weekly trend.
-- **Position depth** (Team overview, below the heatmap, **ESPN only** — it ignores the page's
-  league filter): one stacked block per player at each lineup slot they're eligible for, from
-  `espn_player_positions.player_roles` (ESPN `eligibleSlots`, a Python list literal) joined to
-  `live_espn_players`. Tick = slots to fill (`SLOTS`: 1 each, UTIL 5, from the league's
-  `lineupSlotCounts`). Injured = any non-healthy `injury_status`, so day-to-day counts; the toggle
-  defaults to Exclude. `pipeline.espn_player_positions` writes every active ESPN player from one
+- **Position depth** (Team overview, below the heatmap; follows the league filter): one stacked block
+  per player at each lineup slot they're eligible for, from `espn_player_positions.player_roles` (ESPN
+  `eligibleSlots`, a Python list literal), one frame per league in `POSITION_ROSTER`:
+  - **ESPN**: `espn_positions_qry`, joined to `live_espn_players`.
+  - **Yahoo**: `yahoo_positions_qry`, joined to `live_yahoo_players`. This is ESPN's eligibility applied
+    to the Yahoo roster: no Yahoo position data is stored, and Yahoo's own eligibility can occasionally
+    differ. `espn_player_positions` strips name suffixes, so the join maps "Jaren Jackson Jr." by hand.
+    Accents match anyway under MySQL's default collation.
+  - The query must return the **`live_yahoo_players` spelling** as `name` (`l.name`), because
+    `_positions()` looks roles up by the roster name. Returning `p.player_name` gives "Luka Doncic" for
+    "Luka Dončić", and that player falls back to UTIL only.
+
+  Slots per league are `POSITIONS` / `SLOTS`. ESPN: 1 each, UTIL 5, from the league's `lineupSlotCounts`.
+  Yahoo: a placeholder of 1 each, UTIL 2, until the league's real lineup is confirmed. G and F slots can be
+  added, since ESPN's eligibility lists include them. The caption is built from `SLOTS`. Injured = any
+  non-healthy `injury_status`, so day-to-day counts; the toggle defaults to Exclude. `pipeline.espn_player_positions` writes every active ESPN player from one
   request to ESPN's fantasy player list (view `kona_player_info`, ~2 s; it used to be one `player_info`
   call + 4 s sleep per player, ~30 min; `get_pro_players()` has no injury status), names in the live-table
   spelling (suffixes stripped). Slugs for `nba_injury_status` match ESPN's **raw** full name
   (`remove_name_suffixes` turns "Jimmy Butler III" into "Jimmy Butler I"). A player without a row counts at
-  UTIL only. Yahoo needs its roster's eligible positions stored first.
+  UTIL only.
 - **Player detail**: box + strip per player (last 5 games coloured), small
   multiples, and a hot/cold table (last 5 vs window average).
 - **Injuries**: the players currently out, each a button that loads the matched
