@@ -199,6 +199,7 @@ connection config for this to work.
 | `injury_mapping.py` | `hist_player_inj` + box scores → episodes; notes → taxonomy (regex, then Claude) | `player_injury_cycles`, `injury_note_classification` |
 | `injury_probabilities_basketball.py` | `player_injury_cycles` → survival models, champion on a holdout | `injury_probabilities`, `injury_model_evaluations` |
 | `injury_player_curves.py` | `player_injury_cycles` → the published champion refit (~5 s), one curve per player out today | `injury_player_curves` |
+| `raw_nba_injury_history.py` | the NBA's official injury report PDFs (`ak-static.cms.nba.com/referee/injury/`), the day's last report; not in `run_scripts.py` yet | `raw_nba_injury_history` (raw rows, one per player per report) |
 | `injury_drift_monitor.py` | `player_injury_cycles` + `injury_probabilities` + box scores / schedules, weekly | `injury_model_monitoring`, `injury_model_evaluations` |
 | `forecast_drift_monitor.py` | `points_forecasts` + `model_runs` + box scores, `nba_injury_status`, the forecast inputs; weekly (nightly in a season's first 30 in-season days) | `forecast_model_monitoring` |
 | `points_forecast.py` (+ `forecast_models.py`) | `historical_player_data` + `high_level_nba_team_schedules` + rosters | `forecast_roster`, `points_forecasts`, `model_runs`, MLflow in `mlflow/` |
@@ -302,6 +303,26 @@ pin a correction, since the pipeline never overwrites those rows.
 today, from **that absence's own inputs** (group, stated window, surgery, DTD, age, history, frailty,
 `pre_mpg_10`), days 0–150 from the episode start, to `injury_player_curves` (replaced every run; ~70 players).
 The Injuries tab draws it next to the group curve; `points_forecast` uses it for "back by game k".
+
+### The NBA injury report (raw, not wired in yet)
+
+`pipeline/raw_nba_injury_history.py` stores the league's official injury report as printed, separate from the
+prosportstransactions chain (which it doesn't touch). That scrape has hit a Cloudflare challenge since 2026-11-24.
+- **Source:** PDFs at `Injury-Report_YYYY-MM-DD_HH_MM{AM|PM}.pdf` (from 2025-12-22, every 15 minutes) or
+  `_HH{AM|PM}.pdf` (hourly; the `_05PM` file is titled 05:30 PM). They exist back to 2021-10-19 and stay online.
+- **Missing vs blocked:** a missing file is a 403 with S3's `AccessDenied` XML. Any other 403, or a 4th
+  timeout / 429 / 5xx after 30 / 60 / 120 s waits, stops the run with exit 1.
+- **What it fetches:** each report covers that day's and the next day's games, so the default `--slots last`
+  (the day's last report, one request per day) gives each game a previous-night and a final status.
+  `--slots last,17:00` adds the day-before deadline report.
+- **Pace:** 4–6 s between requests. Offseason dates are never requested (regular season + 75 days).
+- **Resume:** each report commits on its own; with no dates it resumes after the latest stored report.
+- **Rows:** game date / time / matchup / team are carried down from their group. A team that hasn't filed is
+  one row with reason `NOT YET SUBMITTED`. Available players often have reason `-`. The 15-minute era drops the
+  `;` in reasons ("Left Thumb Sprain" vs "Left Thumb; Sprain").
+- **Env:** needs `pdfplumber` 0.11.8, installed into `basketball-env-useme-v11052026` on 2026-12-03 (it added
+  pdfplumber, pdfminer.six and pypdfium2; nothing else changed). It isn't in `requirements-pipeline.txt` yet.
+- **Loaded:** 2026-10-20 → 2026-12-02 (44 reports, 5,552 rows). Backfill earlier seasons with `--start` / `--end`.
 
 ### Injury drift monitoring
 
