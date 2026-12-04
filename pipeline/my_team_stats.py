@@ -47,8 +47,8 @@ YAHOO_ENABLED = False
 
 YAHOO_MANUAL_ROSTER = [
 	'Ryan Rollins', 'Luka Dončić', 'Brice Sensabaugh', 
-	'Scottie Barnes', 'Zach Edey', 'Darius Garland',
-	'Kenrich Williams', 'Keyonte George', 'Jordan Hawkins',
+	'Scottie Barnes', 'Luguentz Dort', 'Darius Garland',
+	'Buddy Hield', 'Keyonte George', 'Jordan Hawkins',
 	'Alperen Şengün', 'Davion Mitchell', 'James Harden',
 	'Norman Powell', 'Jaren Jackson Jr.','CJ McCollum'
 ]
