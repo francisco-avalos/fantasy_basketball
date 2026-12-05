@@ -83,6 +83,57 @@ FROM
 ;'''
 
 yahoo_query='''
+SELECT
+    CASE
+        WHEN hpd.date BETWEEN %s AND %s THEN 'current_season_only'
+        WHEN hpd.date < %s THEN 'historicals_only'
+    END AS current_season_vs_historicals,
+    'history_plus_current' AS all_history,
+    hpd.name,
+    hpd.slug,
+    hpd.date,
+    hpd.team,
+    hpd.location,
+    hpd.opponent,
+    hpd.outcome,
+    hpd.seconds_played,
+    hpd.made_field_goals,
+    hpd.attempted_field_goals,
+    hpd.made_three_point_field_goals,
+    hpd.attempted_three_point_field_goals,
+    hpd.made_free_throws,
+    hpd.attempted_free_throws,
+    hpd.offensive_rebounds,
+    hpd.defensive_rebounds,
+    hpd.assists,
+    hpd.steals,
+    hpd.blocks,
+    hpd.turnovers,
+    hpd.personal_fouls,
+    hpd.points AS points_scored,
+    hpd.game_score
+FROM basketball.historical_player_data hpd
+JOIN (SELECT DISTINCT A.slug
+    FROM basketball.historical_player_data A
+    WHERE A.date >= %s) B ON hpd.slug = B.slug
+
+WHERE NOT EXISTS (
+    SELECT 1 FROM basketball.master_names_list_temp A
+    JOIN basketball.live_yahoo_players B ON B.name = A.full_name
+    WHERE hpd.slug = A.bbrefid
+    GROUP BY A.full_name
+)
+    AND hpd.date <= %s
+    AND hpd.date NOT BETWEEN LAST_DAY(DATE_FORMAT(hpd.date, '%Y-04-%d')) AND LAST_DAY(DATE_FORMAT(hpd.date, '%Y-09-%d'))
+    AND hpd.date >= DATE_SUB(%s, INTERVAL 3 YEAR)
+;
+'''
+
+
+
+
+
+yahoo_query_paused='''
 SELECT 
     CASE
         WHEN BBREF.date BETWEEN %s AND %s THEN 'current_season_only'
@@ -374,7 +425,8 @@ def optimize_code(connection):
     dfs={}
     if connection.is_connected():
         fa_espn_df=execute_query_and_fetch_df(espn_query,connection,season_start_str)
-        fa_yahoo_df=execute_query_and_fetch_df(yahoo_query, connection,season_start_str,season_end_str,season_start_str,season_end_str)
+        # fa_yahoo_df=execute_query_and_fetch_df(yahoo_query, connection, season_start_str, season_end_str, season_start_str, season_end_str)
+        fa_yahoo_df=execute_query_and_fetch_df(yahoo_query, connection, season_start_str, season_end_str, season_start_str, season_start_str, season_end_str, season_start_str)
         dfs['fa_espn_df']=fa_espn_df
         dfs['fa_yahoo_df']=fa_yahoo_df
 
