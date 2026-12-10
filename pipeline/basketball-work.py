@@ -277,26 +277,14 @@ pd.set_option('display.max_rows', None)
 # swid=os.environ.get('swid')
 
 
-### USE MEEEEEEE FOR START OF BASKETBALL SEASON YAHOO LEAGUE DATA ACCESSS!!
-# import json
-# creds = {'consumer_key': 'dj0yJmk9UjduOGFFSXczVGJ3JmQ9WVdrOVRtUnpTblZVYm1rbWNHbzlNQT09JnM9Y29uc3VtZXJzZWNyZXQmc3Y9MCZ4PTlj',\
-#          'consumer_secret': '839dfe42e2566c927749979d74056c0500d295a4'}
-# with open('oauth2.json', "w") as f:
-#     f.write(json.dumps(creds))
-# oauth = OAuth2(None, None, from_file='oauth2.json')
-# if not oauth.token_is_valid():
-#     oauth.refresh_access_token()
 
-# gm = yfa.game.Game(oauth, 'nba')
-# print(gm.league_ids(year=2024))
-### USE MEEEEEEE FOR START OF BASKETBALL SEASON YAHOO LEAGUE DATA ACCESSS!!
 
 
 
 # yahoo access 
 sc=OAuth2(None,None,from_file='oauth2.json')
 gm=yfa.Game(sc, 'nba')
-league_id=gm.league_ids(year=2026)
+league_id=gm.league_ids(year=2027)
 lg=gm.to_league('454.l.6397')
 tk=lg.free_agents('PG')
 tk_df=pd.DataFrame(tk)
