@@ -922,7 +922,7 @@ def out_list(league, selected=None):
             html.Div(' · '.join(meta), className='tp-out-meta'),
             html.Div(f"Curve: {curve_label(p['curve'])}" + (' · fitted to this injury' if p['own'] is not None else ''),
                      className='tp-out-curve'),
-        ], id={'type': 'tp-out-player', 'index': p['name']}, n_clicks=0,
+        ], id={'type': 'tp-out-player', 'index': name_key(p['name'])}, n_clicks=0,
             className='tp-out-item' + (' selected' if p['name'] == selected else '')))
     return html.Div(items, className='tp-out-grid'), source
 
@@ -1089,13 +1089,14 @@ def update_player_detail(league, window, lab):
 )
 def select_out_player(_clicks, league):
     """League change (or first load) selects the longest-out player; a click selects that player.
-    Re-rendered buttons arrive with n_clicks=0 and are ignored."""
+    Re-rendered buttons arrive with n_clicks=0 and are ignored. Button ids hold name_key(name), not the name:
+    Dash loses the click value of an id with accents ("Luka Dončić"), so the click looked like a re-render."""
     players = {p['name']: p for p in out_players(league)[0]}
     trigger = ctx.triggered_id
     if isinstance(trigger, dict):
         if not ctx.triggered or not ctx.triggered[0]['value']:
             raise PreventUpdate
-        name = trigger['index']
+        name = next((n for n in players if name_key(n) == trigger['index']), None)
     else:
         name = next(iter(players), None)
     p = players.get(name)
