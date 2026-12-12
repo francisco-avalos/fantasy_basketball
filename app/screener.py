@@ -46,9 +46,9 @@ from shared.my_functions import name_key
 ####################################################################################################
 
 WINDOWS = [('7', '7 d'), ('14', '14 d'), ('30', '30 d'), ('season', 'Season'),
-           ('prior', 'Prior seasons'), ('all', 'All seasons')]
+           ('prior', 'Prior seasons'), ('all', 'Last 3 years')]
 WINDOW_TEXT = {'7': 'last 7 days', '14': 'last 14 days', '30': 'last 30 days', 'season': 'season to date',
-               'prior': 'prior seasons', 'all': 'all seasons'}
+               'prior': 'prior seasons', 'all': 'last 3 years'}
 CURRENT_WINDOWS = {'7', '14', '30', 'season'}
 
 CALCS = [

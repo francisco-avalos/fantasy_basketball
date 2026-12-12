@@ -202,6 +202,7 @@ connection config for this to work.
 | `raw_nba_injury_history.py` | the NBA's official injury report PDFs (`ak-static.cms.nba.com/referee/injury/`), the day's last report; not in `run_scripts.py` yet | `raw_nba_injury_history` (raw rows, one per player per report) |
 | `injury_drift_monitor.py` | `player_injury_cycles` + `injury_probabilities` + box scores / schedules, weekly | `injury_model_monitoring`, `injury_model_evaluations` |
 | `forecast_drift_monitor.py` | `points_forecasts` + `model_runs` + box scores, `nba_injury_status`, the forecast inputs; weekly (nightly in a season's first 30 in-season days) | `forecast_model_monitoring` |
+| `nba_season_dates.py` | `season_dates.csv` as is (start, end, special_start, special_end as DATE); run by hand when the CSV changes, not in `run_scripts.py` | `nba_season_dates` (replaced) |
 | `points_forecast.py` (+ `forecast_models.py`) | `historical_player_data` + `high_level_nba_team_schedules` + rosters | `forecast_roster`, `points_forecasts`, `model_runs`, MLflow in `mlflow/` |
 
 `basketball-work.py` (1264 lines, hyphen in the name so it cannot be imported)
@@ -216,11 +217,12 @@ key everything funnels into is the **bbref slug** (`bbrefid` / `slug`, e.g.
 
 - **ESPN → bbref** goes through `basketball_references_players.BBRefName` on an
   exact name match, plus `unidecode` + suffix-stripping helpers.
-- **Yahoo → bbref** has no id to join on at all. `shared/data_imports.yahoo_query`
-  splits the Yahoo display name in SQL with nested `SUBSTRING_INDEX` calls to
-  derive first / last / suffix and matches those three against
+- **Yahoo → bbref** has no id to join on at all. `shared/data_imports.yahoo_query_paused`
+  (the old Yahoo screener query, kept for reference) splits the Yahoo display name in SQL with nested
+  `SUBSTRING_INDEX` calls to derive first / last / suffix and matches those three against
   `master_names_list_temp`. It is fragile by construction — a new player whose
-  name shape the splitter mishandles silently produces **no rows**, not an error.
+  name shape the splitter mishandles silently produces **no rows**, not an error. The live
+  `yahoo_query` avoids it while `live_free_agents_yahoo` is stale (see the screener section).
 - `shared/my_functions.py` holds the cleaners (`clean_string`,
   `remove_name_suffixes`, `remove_jr`, …). `sql_files/FA_Stats_Mapping_Overview.sql`
   documents which fields each source actually exposes — read it before inventing
@@ -619,8 +621,8 @@ Theme is Bootstrap **DARKLY** plus Inter from Google Fonts, patched by
 `layouts.py` imports `app.team_performance`, `app.predictions` and `app.screener`, which all import
 `callbacks.py`, so importing layouts executes callbacks first. `callbacks.py` builds the one
 `pooling.MySQLConnectionPool` (`"sports_db_pool"`, `pool_size=5`) and runs the startup batch
-(`data_imports.optimize_code()`), including the **expensive `espn_query`** — a `UNION ALL` of
-`live_free_agents` with every matching row of `historical_player_data` (~80k rows). It used to run twice per
+(`data_imports.optimize_code()`), including `espn_query` / `yahoo_query` (~40k / ~60k rows, under 1 s each
+since 2026-12-12; `espn_query` was a 10 s `UNION ALL` of ~80k rows before). It used to run twice per
 boot: `layouts.py` had its own pool and an `optimize_code_layouts()` copy for the old screener's frozen
 default heatmap and Player Checklist. Both are gone (2026-11-22).
 
@@ -735,8 +737,17 @@ per-game stat where longer games count more, **not** production per minute. The 
 - **Grouping:** players are grouped by **slug** (`espn_query` / `yahoo_query` now select it). The history
   rows carry bbref's spelling, so names can differ from the live one. The display name prefers the
   current-season spelling.
-- **Windows:** 7 / 14 / 30 days and season use current-season rows. Prior seasons and all seasons use the
-  history rows (whole careers).
+- **Source rows:** both leagues read `historical_player_data` only, regular-season games (inside a season's
+  `nba_season_dates` window, or its special window) from the last 3 years, up to the current season's end.
+  ESPN: players in `live_free_agents`. Yahoo: everyone with a game this season minus the Yahoo roster
+  (`live_yahoo_players` via `master_names_list_temp`), a stand-in while `live_free_agents_yahoo` is stale.
+  The current season is the latest `nba_season_dates` row that has started; neither query takes parameters.
+  The old filter `NOT BETWEEN LAST_DAY(DATE_FORMAT(date, '%Y-04-%d')) AND ...` dropped every game on the
+  31st of a month (`'2026-04-31'` is not a date, so `LAST_DAY` is NULL) and kept April play-in / playoff
+  games; don't bring it back.
+- **Windows:** 7 / 14 / 30 days and season use current-season rows. Prior seasons uses the history rows and
+  "Last 3 years" (value `all`, labelled "All seasons" until 2026-12-12) uses every row, both within the
+  queries' rolling 3 years.
 - **Colour:** each stat cell is coloured by its percentile among free agents with 3+ games in the window (2+
   for 7 days; everyone if fewer than 10 qualify). TO and PF are inverted. FG% / FT% / 3P% are coloured and
   sorted on volume-weighted impact (makes − league% × attempts, `tp.LEAGUE_PCT`).
@@ -807,8 +818,8 @@ Each of these costs real time. Do not rediscover them.
 - ⚠️ **Do NOT escape the `%` in `DATE_FORMAT`.** mysql-connector 8.1.0 substitutes
   parameters with `RE_PY_PARAM = re.compile(b'(%s)')` — a regex sub on `%s` only,
   **not** Python `%`-formatting. So `DATE_FORMAT(date, '%Y-04-%d')` sitting in the
-  same query as a `%s` placeholder is correct as written (`espn_query`,
-  `yahoo_query`). "Fixing" them to `%%Y` would change the SQL and corrupt the
+  same query as a `%s` placeholder is correct as written (`yahoo_query_paused`,
+  `sql_files/scratch.sql`). "Fixing" them to `%%Y` would change the SQL and corrupt the
   date comparison.
 - **MySQL `DECIMAL` arrives as `decimal.Decimal` and will not do arithmetic with
   floats.** Frames are built from the cursor

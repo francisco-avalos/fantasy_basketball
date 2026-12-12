@@ -18,75 +18,10 @@ season_start_str,season_end_str=get_season_dates()
 # season_end_str = datetime.strptime(season_end,'%Y-%m-%d')
 
 espn_query='''
-SELECT 
-    'history_plus_current' AS all_history,
-    A.*
-FROM 
-    (
-        SELECT  
-            'current_season_only' AS current_season_vs_historicals,
-            ESPN_FA.name,
-            ESPN_FA.name_code AS slug,
-            ESPN_FA.date,
-            ESPN_FA.team,
-            ESPN_FA.location,
-            ESPN_FA.opponent,
-            ESPN_FA.outcome,
-            ESPN_FA.seconds_played,
-            ESPN_FA.made_field_goals,
-            ESPN_FA.attempted_field_goals,
-            ESPN_FA.made_three_point_field_goals,
-            ESPN_FA.attempted_three_point_field_goals,
-            ESPN_FA.made_free_throws,
-            ESPN_FA.attempted_free_throws,
-            ESPN_FA.offensive_rebounds,
-            ESPN_FA.defensive_rebounds,
-            ESPN_FA.assists,
-            ESPN_FA.steals,
-            ESPN_FA.blocks,
-            ESPN_FA.turnovers,
-            ESPN_FA.personal_fouls,
-            ESPN_FA.points_scored,
-            ESPN_FA.game_score
-        FROM basketball.live_free_agents ESPN_FA
-        UNION ALL
-        SELECT 
-            'historicals_only' AS current_season_vs_historicals,
-            BBREF.name,
-            BBREF.slug,
-            BBREF.date,
-            BBREF.team,
-            BBREF.location,
-            BBREF.opponent,
-            BBREF.outcome,
-            BBREF.seconds_played,
-            BBREF.made_field_goals,
-            BBREF.attempted_field_goals,
-            BBREF.made_three_point_field_goals,
-            BBREF.attempted_three_point_field_goals,
-            BBREF.made_free_throws,
-            BBREF.attempted_free_throws,
-            BBREF.offensive_rebounds,
-            BBREF.defensive_rebounds,
-            BBREF.assists,
-            BBREF.steals,
-            BBREF.blocks,
-            BBREF.turnovers,
-            BBREF.personal_fouls,
-            BBREF.points AS points_scored,
-            BBREF.game_score
-        FROM basketball.historical_player_data BBREF
-        WHERE BBREF.slug IN (SELECT DISTINCT name_code FROM basketball.live_free_agents)
-            AND BBREF.date NOT BETWEEN LAST_DAY(DATE_FORMAT(BBREF.date, '%Y-04-%d')) AND LAST_DAY(DATE_FORMAT(BBREF.date, '%Y-09-%d'))
-            AND BBREF.date < %s #'2024-10-22'
-    ) A
-;'''
-
-yahoo_query='''
 SELECT
     CASE
-        WHEN hpd.date BETWEEN %s AND %s THEN 'current_season_only'
-        WHEN hpd.date < %s THEN 'historicals_only'
+        WHEN hpd.date BETWEEN nba_season.season_start and nba_season.season_end THEN 'current_season_only'
+        WHEN hpd.date < nba_season.season_start THEN 'historicals_only'
     END AS current_season_vs_historicals,
     'history_plus_current' AS all_history,
     hpd.name,
@@ -113,9 +48,66 @@ SELECT
     hpd.points AS points_scored,
     hpd.game_score
 FROM basketball.historical_player_data hpd
+JOIN (SELECT DISTINCT A.name_code AS slug
+    FROM basketball.live_free_agents A
+    ) B ON hpd.slug = B.slug
+JOIN (SELECT start AS season_start, end AS season_end
+FROM basketball.nba_season_dates
+WHERE start < CURDATE()
+ORDER BY start DESC
+LIMIT 1) nba_season ON 1=1
+
+WHERE hpd.date <= nba_season.season_end
+    AND hpd.date >= DATE_SUB(CURDATE(), INTERVAL 3 YEAR)
+    AND EXISTS (SELECT 1 FROM basketball.nba_season_dates s 
+                    WHERE hpd.date BETWEEN s.start and s.end
+                        OR hpd.date BETWEEN s.special_start AND s.special_end)
+;'''
+
+yahoo_query='''
+SELECT
+    CASE
+        WHEN hpd.date BETWEEN nba_season.season_start AND nba_season.season_end THEN 'current_season_only'
+        WHEN hpd.date < nba_season.season_start THEN 'historicals_only'
+    END AS current_season_vs_historicals,
+    'history_plus_current' AS all_history,
+    hpd.name,
+    hpd.slug,
+    hpd.date,
+    hpd.team,
+    hpd.location,
+    hpd.opponent,
+    hpd.outcome,
+    hpd.seconds_played,
+    hpd.made_field_goals,
+    hpd.attempted_field_goals,
+    hpd.made_three_point_field_goals,
+    hpd.attempted_three_point_field_goals,
+    hpd.made_free_throws,
+    hpd.attempted_free_throws,
+    hpd.offensive_rebounds,
+    hpd.defensive_rebounds,
+    hpd.assists,
+    hpd.steals,
+    hpd.blocks,
+    hpd.turnovers,
+    hpd.personal_fouls,
+    hpd.points AS points_scored,
+    hpd.game_score
+FROM basketball.historical_player_data hpd
+JOIN (SELECT start AS season_start, end AS season_end
+    FROM basketball.nba_season_dates
+    WHERE start < CURDATE()
+    ORDER BY start DESC
+    LIMIT 1) nba_season ON 1=1
 JOIN (SELECT DISTINCT A.slug
     FROM basketball.historical_player_data A
-    WHERE A.date >= %s) B ON hpd.slug = B.slug
+    JOIN (SELECT start AS season_start
+        FROM basketball.nba_season_dates
+        WHERE start < CURDATE()
+        ORDER BY start DESC
+        LIMIT 1) S ON A.date >= S.season_start
+    ) B ON hpd.slug = B.slug
 
 WHERE NOT EXISTS (
     SELECT 1 FROM basketball.master_names_list_temp A
@@ -123,9 +115,11 @@ WHERE NOT EXISTS (
     WHERE hpd.slug = A.bbrefid
     GROUP BY A.full_name
 )
-    AND hpd.date <= %s
-    AND hpd.date NOT BETWEEN LAST_DAY(DATE_FORMAT(hpd.date, '%Y-04-%d')) AND LAST_DAY(DATE_FORMAT(hpd.date, '%Y-09-%d'))
-    AND hpd.date >= DATE_SUB(%s, INTERVAL 3 YEAR)
+    AND hpd.date <= nba_season.season_end
+    AND hpd.date >= DATE_SUB(CURDATE(), INTERVAL 3 YEAR)
+    AND EXISTS (SELECT 1 FROM basketball.nba_season_dates s
+                    WHERE hpd.date BETWEEN s.start AND s.end
+                        OR hpd.date BETWEEN s.special_start AND s.special_end)
 ;
 '''
 
@@ -424,9 +418,9 @@ def add_new_fields(df:pd.DataFrame)->pd.DataFrame:
 def optimize_code(connection):
     dfs={}
     if connection.is_connected():
-        fa_espn_df=execute_query_and_fetch_df(espn_query,connection,season_start_str)
-        # fa_yahoo_df=execute_query_and_fetch_df(yahoo_query, connection, season_start_str, season_end_str, season_start_str, season_end_str)
-        fa_yahoo_df=execute_query_and_fetch_df(yahoo_query, connection, season_start_str, season_end_str, season_start_str, season_start_str, season_end_str, season_start_str)
+        # season dates come from basketball.nba_season_dates inside both queries: no parameters
+        fa_espn_df=execute_query_and_fetch_df(espn_query,connection)
+        fa_yahoo_df=execute_query_and_fetch_df(yahoo_query,connection)
         dfs['fa_espn_df']=fa_espn_df
         dfs['fa_yahoo_df']=fa_yahoo_df
 
