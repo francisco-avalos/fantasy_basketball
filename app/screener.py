@@ -39,6 +39,7 @@ from app.callbacks import fa_espn_df, fa_yahoo_df, get_connection_from_pool, clo
 from app import team_performance as tp
 from shared.data_imports import screener_data
 from shared.my_functions import name_key
+import app.callbacks as _cb
 
 
 ####################################################################################################
@@ -119,7 +120,9 @@ def _prep(df):
 
 
 FA = {'ESPN': _prep(fa_espn_df), 'Yahoo': _prep(fa_yahoo_df)}
-
+_cb.fa_espn_df = _cb.fa_yahoo_df = None
+_cb.dfs.pop('fa_espn_df', None); _cb.dfs.pop('fa_yahoo_df', None)
+del fa_espn_df, fa_yahoo_df
 
 def _display_names(df):
     """slug -> name, preferring the live free-agent spelling (current-season rows) over bbref's."""

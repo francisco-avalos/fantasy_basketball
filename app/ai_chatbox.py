@@ -61,7 +61,7 @@ def build_context(
     imps = [c for c in stat_cols if c not in ("name",)]
 
     def weighted_avg(df: pd.DataFrame) -> pd.DataFrame:
-        recent = df[df["date"] >= cutoff].copy() if "date" in df.columns else df.copy()
+        recent = df[df["date"] >= pd.Timestamp(cutoff)].copy() if "date" in df.columns else df.copy()
         if recent.empty:
             return pd.DataFrame()
         grouped = (

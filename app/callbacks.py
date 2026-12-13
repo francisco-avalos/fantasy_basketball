@@ -149,6 +149,7 @@ def ai_send(n_clicks, user_text, history, days_back):
       • Append user + assistant turns to history
       • Clear the input box
     """
+    from app.screener import FA
     hiding   = {"display": "none"}
     showing  = {"color": "rgb(255,211,67)", "font-style": "italic",
                  "margin-bottom": "8px", "display": "block"}
@@ -163,8 +164,8 @@ def ai_send(n_clicks, user_text, history, days_back):
     # When pasted into callbacks.py these names resolve to the module-level vars.
     try:
         context = build_context(
-            fa_espn_df            = fa_espn_df,
-            fa_yahoo_df           = fa_yahoo_df,
+            fa_espn_df            = FA['ESPN'],
+            fa_yahoo_df           = FA['Yahoo'],
             myteam_df             = myteam_df,
             my_live_espn_df       = my_live_espn_df,
             my_live_yahoo_df      = my_live_yahoo_df,

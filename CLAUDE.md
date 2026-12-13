@@ -104,7 +104,7 @@ to split current season from history), `season_year`, `leagueid` / `espn_s2` /
 
 ```bash
 # the app, locally — mirrors the Procfile
-gunicorn app.index:server -t 120 --preload
+gunicorn app.index:server -t 120 --preload --workers 1 --threads 4
 
 # one pipeline script
 python -m pipeline.historicals
@@ -114,7 +114,7 @@ git push heroku main
 ```
 
 - **Live:** https://fantasy-basketball-team-dash-aef016454ed4.herokuapp.com/
-- **Procfile:** `web: gunicorn app.index:server -t 120 --preload`; `runtime.txt` is
+- **Procfile:** `web: gunicorn app.index:server -t 120 --preload --workers 1 --threads 4` (one process: two workers each held a copy of the data, 745 MB on a 512 MB dyno); `runtime.txt` is
   python-3.11.9. Remotes: `origin` (GitHub `francisco-avalos/fantasy_basketball`)
   and `heroku` (`fantasy-basketball-team-dash`). Heroku serves the last **pushed**
   commit — local edits change nothing until committed and pushed.
