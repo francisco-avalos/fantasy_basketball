@@ -46,8 +46,8 @@ from shared.my_functions import remove_name_suffixes
 YAHOO_ENABLED = False
 
 YAHOO_MANUAL_ROSTER = [
-	'Ryan Rollins', 'Luka Dončić', 'Brice Sensabaugh', 
-	'Scottie Barnes', 'Luguentz Dort', 'Darius Garland',
+	'Jakob Poeltl', 'Luka Dončić', 'Brice Sensabaugh', 
+	'Scottie Barnes', 'Aday Mara', 'Darius Garland',
 	'Buddy Hield', 'Keyonte George', 'Scoot Henderson',
 	'Alperen Şengün', 'Davion Mitchell', 'James Harden',
 	'Norman Powell', 'Jaren Jackson Jr.','CJ McCollum'
