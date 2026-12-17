@@ -125,8 +125,6 @@ WHERE NOT EXISTS (
 
 
 
-
-
 yahoo_query_paused='''
 SELECT 
     CASE
@@ -201,32 +199,6 @@ WHERE name IN (SELECT DISTINCT name FROM basketball.live_yahoo_players);
 '''
 
 
-my_live_espn_qry='''
-SELECT 
-    LEP.name,
-    BRP.BBRefID AS slug
-FROM basketball.live_espn_players LEP
-JOIN basketball.basketball_references_players BRP ON LEP.name = BBRefName
-;'''
-
-my_live_yahoo_qry='''
-SELECT 
-    LYP.name,
-    BRP.BBRefID AS slug
-FROM basketball.live_yahoo_players LYP
-JOIN basketball.basketball_references_players BRP ON LYP.name = BBRefName
-;'''
-
-
-inj_prob_qry="""
-SELECT
-    injury,
-    days,
-    CONCAT(ROUND(probabilities * 100,2),'%') AS probabilities
-FROM basketball.injury_probabilities;
-"""
-
-
 # ---- Fantasy Predictions page (app/predictions.py), written by pipeline/points_forecast.py ----
 # Tables from sql_files/migrations/2026-11-11_points_forecasts.sql. The page reads the latest run.
 
@@ -276,15 +248,6 @@ SELECT run_date, check_name, unit, metric, value, status, detail
 FROM basketball.forecast_model_monitoring
 WHERE run_date = (SELECT MAX(run_date) FROM basketball.forecast_model_monitoring);
 '''
-
-# champion forecasts for the AI assistant's context
-forecast_champion_qry='''
-SELECT R.league, R.name, F.slug, F.horizon, F.game_date, F.opponent, F.home, F.prediction, F.lo80, F.hi80, F.model
-FROM basketball.points_forecasts F
-JOIN basketball.forecast_roster R ON R.slug = F.slug
-WHERE F.champion = 1 AND F.run_date = (SELECT MAX(run_date) FROM basketball.points_forecasts)
-ORDER BY R.league, R.name, F.horizon
-;'''
 
 
 # ---- Current Team Performance page (app/team_performance.py) ----
@@ -432,18 +395,6 @@ def optimize_code(connection):
         myteam_df_yh=add_new_fields(myteam_df_yh)
         dfs['myteam_df_yh']=myteam_df_yh
 
-        my_live_espn_df=execute_query_and_fetch_df(my_live_espn_qry,connection)
-        my_live_yahoo_df=execute_query_and_fetch_df(my_live_yahoo_qry,connection)
-        dfs['my_live_espn_df']=my_live_espn_df
-        dfs['my_live_yahoo_df']=my_live_yahoo_df
-
-        current_players=my_live_espn_df['name'].values.tolist()
-        dfs['current_players']=current_players
-        forecast_champion_df=execute_query_and_fetch_df(forecast_champion_qry, connection)
-        dfs['forecast_champion_df']=forecast_champion_df if forecast_champion_df is not None else pd.DataFrame()
-
-        injury_probabilities_df = execute_query_and_fetch_df(inj_prob_qry, connection)
-        dfs['injury_probabilities_df']=injury_probabilities_df
     return dfs
 
 def screener_data(connection):

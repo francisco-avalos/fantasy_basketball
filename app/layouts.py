@@ -16,7 +16,6 @@ from app.dash_create import app_inst
 # plot outlay
 import plotly.express as px
 import plotly.graph_objects as go
-# import matplotlib.pyplot as plt
 
 # own functions/connections
 from app import team_performance as tp
@@ -470,53 +469,6 @@ page4 = html.Div(
                     [
                         html.Div(
                             [
-                                # League selector
-                                html.Div(
-                                    [
-                                        html.H5(
-                                            "Data context – League:",
-                                            style={
-                                                "text-align": "left",
-                                                "color": corporate_colors["medium-blue-grey"],
-                                            },
-                                        ),
-                                        dcc.Dropdown(
-                                            id="ai-league-select",
-                                            options=[
-                                                {"label": "ESPN",  "value": "espn"},
-                                                {"label": "Yahoo", "value": "yahoo"},
-                                                {"label": "Both",  "value": "both"},
-                                            ],
-                                            value="both",
-                                            clearable=False,
-                                            style={"margin-top": "5px"},
-                                        ),
-                                    ],
-                                    className="col-4",
-                                    style={"padding-left": "5px", "margin-top": "10px"},
-                                ),
-                                # Days-back slider
-                                html.Div(
-                                    [
-                                        html.H5(
-                                            "Data context – Days back:",
-                                            style={
-                                                "text-align": "left",
-                                                "color": corporate_colors["medium-blue-grey"],
-                                            },
-                                        ),
-                                        dcc.Input(
-                                            id="ai-days-back",
-                                            type="number",
-                                            min=1,
-                                            max=9999,
-                                            value=700,
-                                            style={"margin-top": "5px", "width": "100%"},
-                                        ),
-                                    ],
-                                    className="col-4",
-                                    style={"padding-left": "5px", "margin-top": "10px"},
-                                ),
                                 # Clear chat button
                                 html.Div(
                                     [
@@ -568,8 +520,8 @@ page4 = html.Div(
                             },
                         ),
                         html.P(
-                            "Ask me anything: start/sit decisions, waiver pickups, "
-                            "injury risk, matchup strategy, or model explanations.",
+                            "Ask me about identifying any weakness in your roster or "
+                            "spotting top players in the free agents pool.",
                             style={"color": corporate_colors["light-green"], "font-size": "0.9rem"},
                         ),
 
@@ -607,8 +559,8 @@ page4 = html.Div(
                             [
                                 dcc.Textarea(
                                     id="ai-input",
-                                    placeholder="e.g. 'Who should I start at PG this week?' or "
-                                                "'Which free agent will help my steals the most?'",
+                                    placeholder="e.g. 'Which player/players are underperforming on points on my roster?' or "
+                                                "'Which players in the free agent pool will help my rebounds and points categories the most?'",
                                     style={
                                         "width":         "85%",
                                         "height":        "70px",
@@ -636,15 +588,6 @@ page4 = html.Div(
                                 ),
                             ],
                             style={"display": "flex", "align-items": "flex-start"},
-                        ),
-
-                        html.P(
-                            "Tip: press Send or use Ctrl+Enter (after adding the clientside callback below).",
-                            style={
-                                "color":     corporate_colors["light-green"],
-                                "font-size": "0.75rem",
-                                "margin-top":"6px",
-                            },
                         ),
                     ],
                     className="col-10",

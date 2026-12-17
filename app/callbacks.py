@@ -1,32 +1,19 @@
 
-# Standard
-import pandas as pd
-import datetime as dt
-import random
-
 # db connections
-import mysql.connector as mysql
 from mysql.connector import pooling
 from shared.config import get_creds
 
 # dash outlay
 from dash.dependencies import Input, Output
-from dash import dash_table, Input, Output, State, html
+from dash import Input, Output, State, html
 from app.dash_create import app_inst
-# import dash_table.FormatTemplate as FormatTemplate
-# from dash.dash_table.Format import FormatTemplate
-# from dash.dash_table import FormatTemplate
-
-# plot outlay
-import plotly.express as px
-import plotly.graph_objects as go
 
 # own functions/connections
-from shared.my_functions import clean_string,remove_name_suffixes,convert_fields_to_float
-from shared.data_imports import optimize_code,add_new_fields
+from shared.my_functions import convert_fields_to_float
+from shared.data_imports import optimize_code, add_new_fields
 
 # ai chat
-from app.ai_chatbox import ask_ai, build_context
+from app.ai_chatbox import ask_ai
 
 
 
@@ -59,21 +46,10 @@ fa_espn_df = dfs['fa_espn_df']
 fa_yahoo_df = dfs['fa_yahoo_df']
 myteam_df = dfs['myteam_df']
 myteam_df_yh = dfs['myteam_df_yh']
-my_live_espn_df = dfs['my_live_espn_df']
-my_live_yahoo_df = dfs['my_live_yahoo_df']
-current_players = dfs['current_players']
-forecast_champion_df = dfs['forecast_champion_df']
-injury_probabilities_df = dfs['injury_probabilities_df']
-
-
-
 
 
 fa_espn_df=add_new_fields(fa_espn_df)
 fa_yahoo_df=add_new_fields(fa_yahoo_df)
-
-
-
 
 
 # The Free Agent Screener (page 2) lives in app/screener.py; it reads fa_espn_df / fa_yahoo_df from here.
@@ -138,10 +114,10 @@ def _make_bubble(role: str, text: str) -> html.Div:
     Input("ai-send-btn",       "n_clicks"),
     State("ai-input",          "value"),
     State("ai-chat-history",   "data"),
-    State("ai-days-back",      "value"),
+    # State("ai-days-back",      "value"),
     prevent_initial_call=True,
 )
-def ai_send(n_clicks, user_text, history, days_back):
+def ai_send(n_clicks, user_text, history):
     """
     On Send click:
       • Build live context from the DataFrames already loaded in callbacks.py
@@ -149,7 +125,6 @@ def ai_send(n_clicks, user_text, history, days_back):
       • Append user + assistant turns to history
       • Clear the input box
     """
-    from app.screener import FA
     hiding   = {"display": "none"}
     showing  = {"color": "rgb(255,211,67)", "font-style": "italic",
                  "margin-bottom": "8px", "display": "block"}
@@ -160,28 +135,14 @@ def ai_send(n_clicks, user_text, history, days_back):
     user_text = user_text.strip()
     history   = history or []
 
-    # Build context from live DataFrames (globals in callbacks.py scope)
-    # When pasted into callbacks.py these names resolve to the module-level vars.
     try:
-        context = build_context(
-            fa_espn_df            = FA['ESPN'],
-            fa_yahoo_df           = FA['Yahoo'],
-            myteam_df             = myteam_df,
-            my_live_espn_df       = my_live_espn_df,
-            my_live_yahoo_df      = my_live_yahoo_df,
-            forecast_champion_df  = forecast_champion_df,
-            injury_probabilities_df = injury_probabilities_df,
-            days_back             = int(days_back or 14),
-        )
-    except Exception as e:
-        context = f"(Context unavailable: {e})"
-
-    # Call Claude — pass prior turns so conversation is multi-turn aware
-    try:
+        from app import ai_tools
         reply = ask_ai(
-            user_message  = user_text,
-            context       = context,
-            chat_history  = history,
+            user_message = user_text,
+            context      = ai_tools.header(),
+            chat_history = history,
+            tools        = ai_tools.TOOLS,
+            run_tool     = ai_tools.run_tool,
         )
     except Exception as e:
         reply = f"⚠️ Error calling AI: {e}"

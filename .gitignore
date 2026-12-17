@@ -38,3 +38,4 @@ sql_files/migrations/
 
 # local MLflow tracking store + artifacts (pipeline/points_forecast.py)
 mlflow/
+app/ai_prompt.py
