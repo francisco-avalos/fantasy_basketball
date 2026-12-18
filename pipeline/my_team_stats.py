@@ -48,7 +48,7 @@ YAHOO_ENABLED = False
 YAHOO_MANUAL_ROSTER = [
 	'Jakob Poeltl', 'Luka Dončić', 'Brice Sensabaugh', 
 	'Scottie Barnes', 'Aday Mara', 'Darius Garland',
-	'Buddy Hield', 'Keyonte George', 'Scoot Henderson',
+	'Buddy Hield', 'Keyonte George',
 	'Alperen Şengün', 'Davion Mitchell', 'James Harden',
 	'Norman Powell', 'Jaren Jackson Jr.','CJ McCollum'
 ]
