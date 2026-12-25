@@ -50,7 +50,7 @@ YAHOO_MANUAL_ROSTER = [
 	'Scottie Barnes', 'Aday Mara', 'Darius Garland',
 	'Buddy Hield', 'Keyonte George', 'Klay Thompson',
 	'Alperen Şengün', 'Davion Mitchell', 'James Harden',
-	'Norman Powell', 'Jaren Jackson Jr.','CJ McCollum'
+	'Norman Powell', 'Jaren Jackson Jr.','CJ McCollum', 'Toumani Camara'
 ]
 
 # basketball-reference starts blocking around 20 requests/min; don't lower this.
