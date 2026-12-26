@@ -525,35 +525,6 @@ page4 = html.Div(
                             style={"color": corporate_colors["light-green"], "font-size": "0.9rem"},
                         ),
 
-                        # Chat message history display
-                        html.Div(
-                            id="ai-chat-display",
-                            children=[],
-                            style={
-                                "display":          "flex",
-                                "flex-direction":   "column",
-                                "background-color": corporate_colors["dark-blue-grey"],
-                                "border-radius":    "10px",
-                                "padding":          "16px",
-                                "min-height":       "400px",
-                                "max-height":       "550px",
-                                "overflow-y":       "auto",
-                                "margin-bottom":    "12px",
-                            },
-                        ),
-
-                        # Thinking indicator (hidden by default)
-                        html.Div(
-                            "⏳ Thinking…",
-                            id="ai-thinking",
-                            style={
-                                "color":         corporate_colors["yellow"],
-                                "font-style":    "italic",
-                                "margin-bottom": "8px",
-                                "display":       "none",
-                            },
-                        ),
-
                         # Input row
                         html.Div(
                             [
@@ -587,7 +558,36 @@ page4 = html.Div(
                                     },
                                 ),
                             ],
-                            style={"display": "flex", "align-items": "flex-start"},
+                            style={"display": "flex", "align-items": "flex-start", "margin-bottom": "12px"},
+                        ),
+
+                        # Thinking indicator (hidden by default)
+                        html.Div(
+                            "⏳ Thinking…",
+                            id="ai-thinking",
+                            style={
+                                "color":         corporate_colors["yellow"],
+                                "font-style":    "italic",
+                                "margin-bottom": "8px",
+                                "display":       "none",
+                            },
+                        ),
+
+                        # Chat message history display
+                        html.Div(
+                            id="ai-chat-display",
+                            children=[],
+                            style={
+                                "display":          "flex",
+                                "flex-direction":   "column",
+                                "background-color": corporate_colors["dark-blue-grey"],
+                                "border-radius":    "10px",
+                                "padding":          "16px",
+                                "min-height":       "400px",
+                                "max-height":       "550px",
+                                "overflow-y":       "auto",
+                                "margin-bottom":    "12px",
+                            },
                         ),
                     ],
                     className="col-10",
