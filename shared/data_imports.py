@@ -397,6 +397,21 @@ def optimize_code(connection):
 
     return dfs
 
+
+
+
+# Nightly free-agent points forecasts (pipeline/points_forecast.py), latest run only. Read by app/ai_tools.py.
+fa_forecast_espn_qry='''
+SELECT *
+FROM basketball.fa_points_forecast_espn
+WHERE run_date = (SELECT MAX(run_date) FROM basketball.fa_points_forecast_espn);'''
+
+fa_forecast_yahoo_qry='''
+SELECT *
+FROM basketball.fa_points_forecast_yahoo
+WHERE run_date = (SELECT MAX(run_date) FROM basketball.fa_points_forecast_yahoo);'''
+
+
 def screener_data(connection):
     """Extra frames for the Free Agent Screener (app/screener.py): every ESPN player's position
     eligibility and the latest ESPN injury snapshot. A failed query comes back empty."""
@@ -406,6 +421,8 @@ def screener_data(connection):
     return {
         'positions_df': fetch(all_positions_qry),
         'status_df':    fetch(fa_status_qry),
+        'fc_espn_df':   fetch(fa_forecast_espn_qry),
+        'fc_yahoo_df':  fetch(fa_forecast_yahoo_qry),
     }
 
 

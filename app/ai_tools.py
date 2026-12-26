@@ -7,7 +7,7 @@ tools Claude calls when it needs rankings. Both read the frames pages 2 and 3 al
 import numpy as np
 import pandas as pd
 
-from app import screener as sc, team_performance as tp
+from app import screener as sc, team_performance as tp, predictions as pr
 from shared.my_functions import name_key      # with the other imports
 
 WINDOWS = ['7', '14', '30', 'season']
@@ -41,6 +41,42 @@ def _status(league):
     raw = s['injury_status'].fillna('').astype(str).str.upper()
     return {n: '' if r in tp.HEALTHY else tp.STATUS_LABELS.get(r, r.title()) for n, r in zip(s['name'], raw)}
 
+NO_FORECAST = {'next_game_date': '-', 'pts_if_plays': '-', 'pts_range80': '-', 'exp_pts_next5': '-',
+               'plays_next': '-', 'games_next5': 0, 'play_note': '-'}
+
+def _forecast(league, slug):
+    """Background columns from the nightly XGBoost-by-position points forecast; '-' when there is none."""
+    f = sc.FORECAST[league]
+    if f.empty or slug not in f.index:
+        return NO_FORECAST
+    r = f.loc[slug]
+    return {'next_game_date': f"{pd.Timestamp(r['next_game_date']):%b %-d}" if pd.notna(r['next_game_date']) else '-',
+            'pts_if_plays': round(r['pts_if_plays'], 1), 'pts_range80': f"{r['pts_lo80']:.0f}-{r['pts_hi80']:.0f}",
+            'exp_pts_next5': round(r['expected_pts_next5'], 1), 'plays_next': f"{r['p_play_next']:.0%}",
+            'games_next5': int(r['n_games']),
+            'play_note': r['play_note'] if isinstance(r['play_note'], str) and r['play_note'] else '-'}
+
+MAX_FORECAST_AGE = 2                         # days; an older forecast run is not shown
+
+def _roster_forecast(league, name):
+    """Background columns for a rostered player from page 1's forecasts: his champion model in the latest
+    run (app/predictions.py ROSTER + FC). Same columns as _forecast; NO_FORECAST when there is none."""
+    if not pr.READY or (_today() - pd.Timestamp(pr.RUN_DATE)).days > MAX_FORECAST_AGE:
+        return NO_FORECAST
+    me = pr.ROSTER[(pr.ROSTER['league'] == league.lower()) & (pr.ROSTER['name'] == name)]
+    if me.empty:
+        return NO_FORECAST
+    f = pr.FC[(pr.FC['slug'] == me['slug'].iloc[0]) & (pr.FC['champion'] == 1)].sort_values('horizon')
+    if f.empty:
+        return NO_FORECAST
+    p1, note = f['p_play'].iloc[0], f['play_note'].iloc[0]
+    return {'next_game_date': f"{f['game_date'].iloc[0]:%b %-d}",
+            'pts_if_plays': round(f['prediction'].mean(), 1),
+            'pts_range80': f"{f['lo80'].mean():.0f}-{f['hi80'].mean():.0f}",
+            'exp_pts_next5': round(f['expected_points'].sum(min_count=1), 1),
+            'plays_next': '-' if pd.isna(p1) else f'{p1:.0%}',
+            'games_next5': len(f),
+            'play_note': note if isinstance(note, str) and note else '-'}
 
 def screen_free_agents(league, categories, injured='No', top_n=20, exclude=None):
     """Free agents in the top_n by Fit in any of the 4 windows, one row each."""
@@ -64,6 +100,7 @@ def screen_free_agents(league, categories, injured='No', top_n=20, exclude=None)
                'injury': any_row['injury'][0] if isinstance(any_row['injury'], tuple) else '',
                'avg_fit': round(float(np.mean(fits)), 1) if len(fits) >= MIN_FIT_WINDOWS else '-',
                'top15_in': ','.join(w for w, r in seen.items() if r['rank'] <= TOP) or 'none'}
+        row.update(_forecast(league, s))
         for w in WINDOWS:
             r = seen.get(w)
             row[f'rank_{w}'] = '-' if r is None else int(r['rank'])
@@ -100,8 +137,9 @@ def rank_my_roster(league, categories=None):
                 row[f'{c}_{w}'] = tp.fmt(c, shown[c][n]) if here else '-'
             if here and rank[n] <= BOTTOM:
                 row['bottom5_in'].append(w)
-    for row in rows.values():
+    for n, row in rows.items():
         row['bottom5_in'] = ','.join(row['bottom5_in']) or 'none'
+        row.update(_roster_forecast(league, n))
     out = [f'{n} ({status[n]}, last game {days[n]} days ago)' for n in removed]
     return (f'{league} roster | categories {cats}\nRemoved before ranking (injured, no game in the last '
             f'{MAX_DAYS_OUT} days): {", ".join(out) or "none"}\n' + _table(list(rows.values())))
@@ -110,7 +148,11 @@ def rank_my_roster(league, categories=None):
 def header():
     """Sent with every question: dates, and each roster with positions and injuries."""
     lines = [f'Today: {_today().date()}',
-             f'Injury statuses as of: {sc.SNAPSHOT.date() if sc.SNAPSHOT is not None else "unknown"}']
+             f'Injury statuses as of: {sc.SNAPSHOT.date() if sc.SNAPSHOT is not None else "unknown"}',
+             'Free-agent points forecasts as of: ' + ', '.join(
+                 f'{lg} {f.attrs["run_date"] if not f.empty else "none"}' for lg, f in sc.FORECAST.items()),
+             f'Roster points forecasts as of: {pr.RUN_DATE or "none"}']
+
     for lg in ('ESPN', 'Yahoo'):
         st = _status(lg)
         lines += [f'{lg} box scores through: {tp.GAMES[lg]["date"].max().date()}',
@@ -127,7 +169,12 @@ TOOLS = [
                     'Returns one row per player who is in the top_n of any window, best avg_fit first: avg_fit '
                     "(averaged over the windows where he has enough games; '-' means too few games to judge, so "
                     "don't suggest him), the windows where he ranks 15 or better (top15_in), and his rank, Fit, "
-                    'games and stats per window.',
+                    'games and stats per window.'
+                    " Each row also has background points forecasts for his team's next games_next5 games (up to 5) "
+                    'from a nightly XGBoost-by-position model: pts_if_plays (average points per game if he plays), '
+                    'pts_range80 (80% range for one game if he plays), exp_pts_next5 (expected total, counting the '
+                    "chance he sits) and plays_next (chance he plays the next game). '-' means no forecast."
+                    'plays_next (chance he plays the next game), next_game_date and play_note (why the chance is low)',
      'input_schema': {'type': 'object', 'required': ['league', 'categories', 'injured'],
                       'properties': {'league': _LEAGUE, 'categories': dict(_CATS, minItems=1),
                                      'injured': {'type': 'string', 'enum': list(INJURED)},
@@ -136,7 +183,11 @@ TOOLS = [
     {'name': 'rank_my_roster',
      'description': "Rank the user's roster from the bottom by Value in all 4 time windows. The injury rule is already "
                     'applied; removed players are listed. bottom5_in lists the windows where a player is in the bottom 5. '
-                    "Leave categories out to use the league's scored categories.",
+                    "Leave categories out to use the league's scored categories. Each row also has background "
+                    "points forecasts from each player's own best model (the dashboard's forecast page): "
+                    'next_game_date, pts_if_plays (average points per game if he plays), pts_range80 (80% range for '
+                    'one game if he plays), exp_pts_next5 (expected total over his next games_next5 games, counting '
+                    "the chance he sits), plays_next (chance he plays the next game) and play_note. '-' means no forecast.",
      'input_schema': {'type': 'object', 'required': ['league'],
                       'properties': {'league': _LEAGUE, 'categories': _CATS}}},
 ]

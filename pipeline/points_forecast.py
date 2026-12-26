@@ -17,6 +17,7 @@ Steps
     5. Roster default model, per-player champion (Diebold-Mariano), 80% ranges: backtest errors, or
        TFT / DeepAR's own quantiles when those cover 70-90% of backtest actuals.
     6. Write this run's rows (DELETE + INSERT for today's run_date, one transaction) and log to MLflow.
+    7. Free agents (both pools): XGB by position + chance of playing -> fa_points_forecast_espn / _yahoo.
 
 Needs sql_files/migrations/2026-11-11_points_forecasts.sql run once. Run pipeline.historicals first
 so last night's games are in.
@@ -460,11 +461,14 @@ def log_mlflow(today, summary, xgb_models, xgb_infos, runs, forecasts, player_me
 # 005 - WRITE
 ####################################################################################################
 
+def sql_values(df, cols):
+    """Rows as tuples for executemany: NaN / NaT -> NULL, numpy scalars -> Python."""
+    return [tuple(None if (isinstance(v, float) and not np.isfinite(v)) or v is pd.NaT or v is None
+                  else (v.item() if isinstance(v, np.generic) else v) for v in r)
+            for r in df[cols].itertuples(index=False)]
+
+
 def write(cn, today, roster_rows, forecasts, runs):
-    def values(df, cols):
-        return [tuple(None if (isinstance(v, float) and not np.isfinite(v)) or v is pd.NaT or v is None
-                      else (v.item() if isinstance(v, np.generic) else v) for v in r)
-                for r in df[cols].itertuples(index=False)]
     try:
         cur = cn.cursor()
         cur.execute('DELETE FROM basketball.forecast_roster;')
@@ -473,13 +477,96 @@ def write(cn, today, roster_rows, forecasts, runs):
         for table, df, cols in [('forecast_roster', roster_rows, ROSTER_COLS), ('points_forecasts', forecasts, FC_COLS),
                                 ('model_runs', runs, RUN_COLS)]:
             cur.executemany(f"INSERT INTO basketball.{table} ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))});",
-                            values(df, cols))
+                            sql_values(df, cols))
         cn.commit()
         cur.close()
     except mysql.Error:
         cn.rollback()
         raise
 
+
+FA_COLS = ['run_date', 'slug', 'name', 'positions', 'team', 'n_games', 'next_game_date', 'pts_if_plays',
+           'pts_lo80', 'pts_hi80', 'expected_pts_next5', 'p_play_next', 'play_note']
+FA_TABLES = {'espn': 'fa_points_forecast_espn', 'yahoo': 'fa_points_forecast_yahoo'}
+
+
+def fa_pools(cn):
+    """The screener's free-agent pools as slug sets (shared/data_imports.espn_query / yahoo_query):
+    ESPN = live_free_agents; Yahoo = everyone with a game this season who isn't on my Yahoo roster."""
+    espn = query(cn, 'SELECT DISTINCT name_code AS slug FROM basketball.live_free_agents;')
+    yahoo = query(cn, """
+        SELECT DISTINCT h.slug FROM basketball.historical_player_data h
+        JOIN (SELECT start FROM basketball.nba_season_dates WHERE start < CURDATE() ORDER BY start DESC LIMIT 1) s
+          ON h.date >= s.start
+        WHERE NOT EXISTS (SELECT 1 FROM basketball.master_names_list_temp m
+                          JOIN basketball.live_yahoo_players y ON y.name = m.full_name
+                          WHERE m.bbrefid = h.slug);""")
+    return {'espn': set(espn['slug'].dropna()), 'yahoo': set(yahoo['slug'].dropna())}
+
+
+def xgb_points(models, positions, last_row, fut):
+    """Points if he plays in each of fut's games: the mean of his position groups' final XGB models."""
+    X = pd.DataFrame([last_row] * len(fut)).reset_index(drop=True)
+    for c in fm.TARGET_FEATS:
+        X[c] = fut[c].values
+    if fut['moved'].any():                      # traded since his last game
+        for c, v in fm.ROLE_RESET.items():
+            X[c] = v
+    X = X[fm.XGB_FEATS].astype(float)
+    return np.clip(np.mean([models[p].predict(X) for p in positions], axis=0), 0, None)
+
+
+def fa_forecasts(pools, pg, feats, gf, groups, xgb_models, xgb_err, roster_groups, play_model, episodes, espn,
+                 rates, curves, future, rest, ratings, opp_rank, out_now, current_team, stat_start, today, log):
+    """One row per free agent in either pool: XGB by position only (no per-player backtest or champion),
+    chance of playing from the same model and ESPN caps as the roster, and an 80% range for one game
+    from the roster's XGB backtest errors at his positions."""
+    last_feat = feats.groupby(pg['slug']).tail(1).assign(slug=pg['slug']).set_index('slug')
+    names = pg.sort_values('date').drop_duplicates('slug', keep='last').set_index('slug')['name']
+    err_pos = {p: np.concatenate([e[np.isfinite(e)] for s, e in xgb_err.items() if p in roster_groups.get(s, ())])
+               for p in xgb_models}
+    rows, skipped = [], {'no games': 0, 'no schedule': 0}
+    for s in sorted((pools['espn'] | pools['yahoo'])):
+        if s not in last_feat.index:
+            skipped['no games'] += 1
+            continue
+        df = player_frame(pg, s, stat_start)
+        fut = future_rows(current_team.get(s) or df['team'].iloc[-1], df, future, rest, ratings, today,
+                          opp_rank, out_now)
+        if fut.empty:
+            skipped['no schedule'] += 1
+            continue
+        pos = [p for p in fm.POSITIONS if p in groups.get(s, fm.POSITIONS) and p in xgb_models] or list(xgb_models)
+        pred = xgb_points(xgb_models, pos, last_feat.loc[s], fut)
+        p_play, note = play_forecast(play_model, gf, s, fut, episodes, today, espn, rates, curves)
+        errs = [err_pos[p] for p in pos if len(err_pos.get(p, []))]
+        lo, hi = fm.interval(None, np.concatenate(errs) if errs else None)
+        avg = float(pred.mean())
+        rows.append({'run_date': today, 'slug': s, 'name': names.get(s), 'positions': ','.join(pos),
+                     'team': fut['team'].iloc[0], 'n_games': len(fut), 'next_game_date': fut['date'].iloc[0].date(),
+                     'pts_if_plays': avg, 'pts_lo80': max(0.0, avg + lo), 'pts_hi80': avg + hi,
+                     'expected_pts_next5': float((pred * p_play).sum()), 'p_play_next': float(p_play[0]),
+                     'play_note': note or None})
+    out = pd.DataFrame(rows, columns=FA_COLS)
+    log(f'free agents: {len(out)} forecast ({len(out[out["slug"].isin(pools["espn"])])} ESPN, '
+        f'{len(out[out["slug"].isin(pools["yahoo"])])} Yahoo); skipped {skipped}')
+    return out
+
+
+def write_fa(cn, today, fa, pools):
+    """Each league's pool into its own table: DELETE + INSERT for today's run_date, one transaction."""
+    try:
+        cur = cn.cursor()
+        for league, table in FA_TABLES.items():
+            cur.execute(f'DELETE FROM basketball.{table} WHERE run_date = %s;', (today,))
+            cur.executemany(f"INSERT INTO basketball.{table} ({', '.join(FA_COLS)}) "
+                            f"VALUES ({', '.join(['%s'] * len(FA_COLS))});",
+                            sql_values(fa[fa['slug'].isin(pools[league])], FA_COLS))
+        cn.commit()
+        cur.close()
+    except mysql.Error:
+        cn.rollback()
+        raise
 
 ####################################################################################################
 # 006 - MAIN
@@ -490,6 +577,7 @@ def main():
     ap.add_argument('--dry-run', action='store_true', help='no DB writes and no MLflow logging')
     ap.add_argument('--no-mlflow', action='store_true')
     ap.add_argument('--players', help='comma-separated slugs (default: both rosters)')
+    ap.add_argument('--no-fa', action='store_true', help='skip the free-agent forecasts')
     ap.add_argument('--jobs', type=int, default=-1, help='parallel workers for the per-player backtests')
     ap.add_argument('--deep', choices=['auto', 'retrain', 'load', 'skip'], default='auto',
                     help='TFT/DeepAR: auto = reuse cached models younger than a week; retrain = always; '
@@ -692,6 +780,17 @@ def main():
                   f"{exp_mae.get('assume_plays', np.nan):.2f}; games played only (points if he plays) "
                   f"{exp_mae.get('if_plays', np.nan):.2f}")
 
+        # ---- free agents (XGB by position only) ----
+        fa, pools = pd.DataFrame(columns=FA_COLS), None
+        if not args.no_fa:
+            try:
+                pools = fa_pools(cn)
+                fa = fa_forecasts(pools, pg, feats, gf, groups, xgb_models, xgb_err, roster_groups, play_model,
+                                  episodes, espn, rates, curves, future, rest, ratings, opp_rank, out_now,
+                                  current_team, stat_start, today, log)
+            except Exception as e:                  # never costs the roster forecasts
+                log(f'free-agent forecasts skipped ({type(e).__name__}: {e})')
+
         if args.dry_run:
             log('dry run: nothing written, nothing logged')
             return
@@ -704,6 +803,12 @@ def main():
             runs['mlflow_run_id'] = runs['slug'].map(ids)
             log(f'MLflow run {ids["_parent"]} logged to {MLFLOW_DIR}')
         write(cn, today, roster_rows, forecasts, runs)
+        if not fa.empty:
+            try:
+                write_fa(cn, today, fa, pools)
+                log(f'wrote {len(fa)} free-agent forecasts')
+            except mysql.Error as e:                # e.g. before the 2026-12-21 migration
+                log(f'free-agent forecasts not written ({e})')
         log(f'wrote {len(forecasts)} forecasts, {len(runs)} model rows, {len(roster_rows)} roster rows')
         if not args.no_mlflow:
             try:                                    # newest 30 versions + one per week; never fails the run

@@ -160,6 +160,23 @@ STATUS = ({} if _status.empty else
 SNAPSHOT = None if _status.empty else pd.Timestamp(_status['snapshot_date'].max())
 ODDS = tp.fa_injury_odds()          # slug -> chance back within 7 / 14 days (ESPN free agents)
 
+def _forecasts(df, max_age=2):
+    """slug -> the nightly free-agent points forecast (pipeline/points_forecast.py). Empty when the table is
+    missing (before the migration) or the latest run is more than max_age days old."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+    run = pd.Timestamp(df['run_date'].max())
+    if (pd.Timestamp.now(tz='US/Eastern').tz_localize(None).normalize() - run).days > max_age:
+        return pd.DataFrame()
+    out = df.set_index('slug')
+    for c in ['pts_if_plays', 'pts_lo80', 'pts_hi80', 'expected_pts_next5', 'p_play_next']:
+        out[c] = pd.to_numeric(out[c], errors='coerce').astype(float)      # DECIMAL -> float
+    out.attrs['run_date'] = run.date()
+    return out
+
+
+FORECAST = {'ESPN': _forecasts(_extra.get('fc_espn_df')), 'Yahoo': _forecasts(_extra.get('fc_yahoo_df'))}
+
 
 def roles_of(name):
     return ROLES.get(name_key(name), [])
