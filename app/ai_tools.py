@@ -106,6 +106,7 @@ def screen_free_agents(league, categories, injured='No', top_n=20, exclude=None)
             row[f'rank_{w}'] = '-' if r is None else int(r['rank'])
             row[f'fit_{w}'] = '-' if r is None else round(r['Fit'], 1)
             row[f'gp_{w}'] = 0 if r is None else int(r['gp'])
+            row[f'mpg_{w}'] = '-' if r is None else round(r['mpg'], 1)
             for c in categories:
                 row[f'{c}_{w}'] = '-' if r is None else sc.fmt(c, r[c], 'weights')
         rows.append(row)
@@ -133,6 +134,8 @@ def rank_my_roster(league, categories=None):
             here = n in rank.index
             row[f'rank_from_bottom_{w}'] = int(rank[n]) if here else '-'
             row[f'value_{w}'] = f'{value[n]:+.1f}' if here else '-'
+            row[f'gp_{w}'] = int(tot.at[n, 'gp']) if here else 0
+            row[f'mpg_{w}'] = round(tot.at[n, 'minutes_played'] / tot.at[n, 'gp'], 1) if here else '-'
             for c in (cats if categories else []):
                 row[f'{c}_{w}'] = tp.fmt(c, shown[c][n]) if here else '-'
             if here and rank[n] <= BOTTOM:
@@ -173,8 +176,9 @@ TOOLS = [
                     " Each row also has background points forecasts for his team's next games_next5 games (up to 5) "
                     'from a nightly XGBoost-by-position model: pts_if_plays (average points per game if he plays), '
                     'pts_range80 (80% range for one game if he plays), exp_pts_next5 (expected total, counting the '
-                    "chance he sits) and plays_next (chance he plays the next game). '-' means no forecast."
-                    'plays_next (chance he plays the next game), next_game_date and play_note (why the chance is low)',
+                    'chance he sits), plays_next (chance he plays the next game), next_game_date and play_note (why '
+                    "the chance is low). Per window: games played (gp_<window>) and minutes per game (mpg_<window>). "
+                    "'-' means no forecast.",
      'input_schema': {'type': 'object', 'required': ['league', 'categories', 'injured'],
                       'properties': {'league': _LEAGUE, 'categories': dict(_CATS, minItems=1),
                                      'injured': {'type': 'string', 'enum': list(INJURED)},
@@ -187,7 +191,8 @@ TOOLS = [
                     "points forecasts from each player's own best model (the dashboard's forecast page): "
                     'next_game_date, pts_if_plays (average points per game if he plays), pts_range80 (80% range for '
                     'one game if he plays), exp_pts_next5 (expected total over his next games_next5 games, counting '
-                    "the chance he sits), plays_next (chance he plays the next game) and play_note. '-' means no forecast.",
+                    'the chance he sits), plays_next (chance he plays the next game) and play_note (why the chance is '
+                    "low). Per window: games played (gp_<window>) and minutes per game (mpg_<window>). '-' means no forecast.",
      'input_schema': {'type': 'object', 'required': ['league'],
                       'properties': {'league': _LEAGUE, 'categories': _CATS}}},
 ]
