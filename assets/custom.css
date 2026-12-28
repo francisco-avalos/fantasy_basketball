@@ -728,6 +728,9 @@ input[type="number"]:focus,
                 letter-spacing: 0.03em; min-height: 1em; }
 .fa-seg label { padding: 4px 10px; font-size: 0.8rem; white-space: nowrap; }
 .fa-hide { min-width: 220px; max-width: 360px; font-size: 0.8rem; }
+/* Hide players: keep the picked names to ~2 rows and scroll inside the box,
+   so the sticky filter bar doesn't grow over the page */
+.fa-hide .Select-multi-value-wrapper { display: block; max-height: 62px; overflow-y: auto; }
 
 /* Columns menu: a native <details> dropdown */
 .fa-menu { position: relative; }
