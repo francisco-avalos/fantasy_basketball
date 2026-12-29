@@ -46,11 +46,11 @@ from shared.my_functions import remove_name_suffixes
 YAHOO_ENABLED = False
 
 YAHOO_MANUAL_ROSTER = [
-	'Jamison Battle', 'Luka Dončić', 'Ryan Rollins', 
-	'Scottie Barnes', 'Aday Mara', 'Darius Garland',
-	'Aaron Gordon', 'Keyonte George', 'Max Strus',
-	'Alperen Şengün', 'Davion Mitchell', 'James Harden',
-	'Norman Powell', 'Jaren Jackson Jr.','CJ McCollum'
+	'Keyonte George', 'James Harden', 'Norman Powell',
+	'Max Strus', 'Jaren Jackson Jr.', 'Aday Mara',
+	'Davion Mitchell', 'Alperen Şengün', 'Luka Dončić',
+	'Darius Garland', 'Aaron Gordon', 'Ryan Rollins',
+	'CJ McCollum', 'Scottie Barnes'
 ]
 
 # basketball-reference starts blocking around 20 requests/min; don't lower this.
