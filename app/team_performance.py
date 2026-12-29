@@ -94,6 +94,22 @@ PALETTE = ['#00bc8c', '#3498db', '#f39c12', '#e74c3c', '#9b59b6', '#1abc9c', '#e
            '#f1c40f', '#ec7063', '#a569bd', '#48c9b0', '#dc7633', '#85929e', '#52be80', '#af7ac5']
 GRAPH_CONFIG = {'displayModeBar': False}  # no 'responsive': it sizes to the (heightless) parent and the cards collapse
 
+# schedule team name (Team.MIAMI_HEAT, without the prefix) -> abbreviation; predictions.py imports it too
+ABBR = {'ATLANTA_HAWKS': 'ATL', 'BOSTON_CELTICS': 'BOS', 'BROOKLYN_NETS': 'BKN', 'CHARLOTTE_HORNETS': 'CHA',
+        'CHICAGO_BULLS': 'CHI', 'CLEVELAND_CAVALIERS': 'CLE', 'DALLAS_MAVERICKS': 'DAL', 'DENVER_NUGGETS': 'DEN',
+        'DETROIT_PISTONS': 'DET', 'GOLDEN_STATE_WARRIORS': 'GSW', 'HOUSTON_ROCKETS': 'HOU', 'INDIANA_PACERS': 'IND',
+        'LOS_ANGELES_CLIPPERS': 'LAC', 'LOS_ANGELES_LAKERS': 'LAL', 'MEMPHIS_GRIZZLIES': 'MEM', 'MIAMI_HEAT': 'MIA',
+        'MILWAUKEE_BUCKS': 'MIL', 'MINNESOTA_TIMBERWOLVES': 'MIN', 'NEW_ORLEANS_PELICANS': 'NOP',
+        'NEW_YORK_KNICKS': 'NYK', 'OKLAHOMA_CITY_THUNDER': 'OKC', 'ORLANDO_MAGIC': 'ORL', 'PHILADELPHIA_76ERS': 'PHI',
+        'PHOENIX_SUNS': 'PHX', 'PORTLAND_TRAIL_BLAZERS': 'POR', 'SACRAMENTO_KINGS': 'SAC', 'SAN_ANTONIO_SPURS': 'SAS',
+        'TORONTO_RAPTORS': 'TOR', 'UTAH_JAZZ': 'UTA', 'WASHINGTON_WIZARDS': 'WAS'}
+
+
+def ab(team):
+    t = str(team or '').replace('Team.', '')
+    return ABBR.get(t, t[:3])
+
+
 # fantasy-platform injury status (ESPN and Yahoo spellings) -> display label
 HEALTHY = {'', 'ACTIVE', 'NORMAL', 'NONE'}
 STATUS_LABELS = {
@@ -351,10 +367,16 @@ def fig_value_heatmap(df, league, window):
     return style_fig(fig, 36 * len(rows) + 70, dict(l=10, r=30, t=40, b=10))
 
 
+def _block_label(name):
+    """Last name for a depth block, skipping suffixes (Jaren Jackson Jr. -> Jackson)."""
+    words = [w for w in name.split() if w.rstrip('.').upper() not in {'JR', 'SR', 'II', 'III', 'IV', 'V'}]
+    return (words or name.split())[-1]
+
+
 def fig_position_depth(league, include_injured):
-    """How many of my players can fill each lineup slot, one block per player.
-    A player counts at every position they're eligible for; the tick marks the slots to fill."""
-    # roster = ESPN_POSITIONS if include_injured else ESPN_POSITIONS[~ESPN_POSITIONS['injured']]
+    """How many of my players can fill each lineup slot: one column per position, one block per player,
+    stacked down from the position name. A player counts at every position they're eligible for; the
+    white bar marks where the lineup slots to fill end."""
     roster = POSITION_ROSTER[league]
     roster = roster if include_injured else roster[~roster['injured']]
     positions, slots = POSITIONS[league], SLOTS[league]
@@ -366,37 +388,37 @@ def fig_position_depth(league, include_injured):
         return pos == 'UTIL' or (roles is not None and pos in roles)
 
     fig = go.Figure()
-    for _, r in roster.iterrows():   # one trace per player, in the same order on every row
-        ys = [pos for pos in positions if eligible(r['roles'], pos)]
+    for _, r in roster.iterrows():   # one trace per player, in the same order in every column
+        xs = [pos for pos in positions if eligible(r['roles'], pos)]
         fig.add_trace(go.Bar(
-            x=[1] * len(ys), y=ys, orientation='h', name=r['name'],
+            x=xs, y=[1] * len(xs), name=r['name'],
             marker=dict(color=COLORS[league].get(r['name'], MUTED), line=dict(color='#161b27', width=2),
                         opacity=0.5 if r['injured'] else 0.92,
                         pattern=dict(shape='/' if r['injured'] else '', fgcolor=TXT, fgopacity=1,
                                      size=7, solidity=0.35)),
-            text=r['name'].split(' ')[-1], textposition='inside', insidetextanchor='middle',
+            text=_block_label(r['name']), textposition='inside', insidetextanchor='middle', textangle=0,
             textfont=dict(color=TXT if r['injured'] else '#0f1117', size=11), constraintext='inside',
-            hovertemplate=f"{r['name']} · {r['status']}<br>%{{y}}<extra></extra>"))
+            hovertemplate=f"{r['name']} · {r['status']}<br>%{{x}}<extra></extra>"))
     counts = {pos: sum(eligible(ro, pos) for ro in roster['roles']) for pos in positions}
-    for pos in positions:
-        fig.add_annotation(x=counts[pos], y=pos, text=str(counts[pos]), xanchor='left', xshift=8,
-                           showarrow=False, font=dict(color=MUTED, size=12))
-        i = positions.index(pos)   # slot tick, on the category's numeric position
-        fig.add_shape(type='line', x0=slots[pos], x1=slots[pos], y0=i - 0.42, y1=i + 0.42,
-                      line=dict(color=TXT, width=2), layer='above')
-    fig.update_layout(barmode='stack', bargap=0.28)
-    fig.update_xaxes(visible=False, range=[0, len(POSITION_ROSTER[league]) + 1])
-    fig.update_yaxes(categoryorder='array', categoryarray=positions, autorange='reversed', showgrid=False,
-                     ticks='', ticksuffix='  ', tickfont=dict(size=13, color=TXT))
-    return style_fig(fig, 46 * len(positions) + 30, dict(l=10, r=10, t=10, b=10))
+    for i, pos in enumerate(positions):   # slot marker, on the category's numeric position
+        fig.add_shape(type='line', x0=i - 0.46, x1=i + 0.46, y0=slots[pos], y1=slots[pos],
+                      line=dict(color=TXT, width=3), layer='above')
+    n = len(POSITION_ROSTER[league])      # fixed height, so the Include / Exclude toggle doesn't resize it
+    fig.update_layout(barmode='stack', bargap=0.12)
+    fig.update_yaxes(visible=False, range=[n + 0.3, 0])     # reversed: blocks stack down from the header
+    fig.update_xaxes(side='top', showgrid=False, ticks='', categoryorder='array', categoryarray=positions,
+                     tickvals=positions, tickfont=dict(size=13, color=TXT),
+                     ticktext=[f"<b>{p}</b> <span style='color:{MUTED}'>{counts[p]}</span>" for p in positions])
+    return style_fig(fig, 30 * n + 60, dict(l=6, r=6, t=40, b=6))
 
 
 def position_depth_sub(league, include_injured):
     r = POSITION_ROSTER[league]
     n_inj = int(r['injured'].sum())
     parts = ['Each block is one player, in their colour on this page',
-             # '│ = lineup slots to fill (1 each, UTIL 5)',
-             '│ = lineup slots to fill (' + ', '.join(f'{p} {n}' for p, n in SLOTS[league].items()) + ')']
+             'number = players eligible',
+             'white bar = end of the lineup slots to fill ('
+             + ', '.join(f'{p} {n}' for p, n in SLOTS[league].items()) + ')']
     if n_inj:
         names = ', '.join(r.loc[r['injured'], 'name'])
         parts.append(f'hatched = injured ({names})' if include_injured else f'{n_inj} injured excluded ({names})')
@@ -404,6 +426,117 @@ def position_depth_sub(league, include_injured):
     if missing:
         parts.append('no position data for ' + ', '.join(missing) + ' (counted at UTIL only)')
     return ' · '.join(parts)
+
+
+# ---- Games this week (Position depth, right half): my players' scheduled games, Monday to Sunday ----
+# week_games_qry returns this week and next (Pacific dates) from forecast_roster x the schedule, so a dyno
+# that boots on a Sunday still shows the right week on Monday: the week is picked at render time.
+WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+WEEK_GAMES = _extra.get('week_games_df', pd.DataFrame()).copy()
+if not WEEK_GAMES.empty:
+    WEEK_GAMES['game_date'] = pd.to_datetime(WEEK_GAMES['game_date'])
+
+
+def _today_pacific():
+    """Today's date in the query's time zone (UTC - 8 hours)."""
+    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).date()
+
+
+def week_games(league):
+    """This week's games (Mon..Sun) for a league: one row per player per game day, with dow (0 = Monday),
+    an injured flag and a status label. Status comes from the live roster (the same one the depth chart
+    uses), else from forecast_roster's own injury_status. Also returns the week's Monday and today."""
+    today = _today_pacific()
+    monday = today - dt.timedelta(days=today.weekday())
+    cols = ['name', 'team', 'game_date', 'dow', 'injured', 'status']
+    if WEEK_GAMES.empty:
+        return pd.DataFrame(columns=cols), monday, today
+    start = pd.Timestamp(monday)
+    df = WEEK_GAMES[(WEEK_GAMES['league'] == league.lower()) & (WEEK_GAMES['game_date'] >= start)
+                    & (WEEK_GAMES['game_date'] < start + pd.Timedelta(days=7))].copy()
+    df['dow'] = (df['game_date'] - start).dt.days
+    raw = df['injury_status'].fillna('').astype(str).str.upper()
+    live = POSITION_ROSTER[league].drop_duplicates('name').set_index('name')
+    df['injured'] = df['name'].map(live['injured']).fillna(~raw.isin(HEALTHY)).astype(bool)
+    own = pd.Series([STATUS_LABELS.get(v, v.replace('_', ' ').title()) if v not in HEALTHY else 'Healthy'
+                     for v in raw], index=df.index)
+    df['status'] = df['name'].map(live['status']).fillna(own)
+    return df[cols], monday, today
+
+
+def _day_label(d):
+    return f'{WEEK_DAYS[d.weekday()]} {d:%b} {d.day}'
+
+
+def fig_games_by_day(league):
+    """Players with a game each day this week: healthy players stacked under injured ones (out / DTD),
+    with a dashed line at the league's starting slots."""
+    df, monday, today = week_games(league)
+    if df.empty:
+        return empty_fig(f'No {league} games scheduled this week (written by pipeline.points_forecast).', 230), ''
+    days = list(range(7))
+    healthy = df[~df['injured']].groupby('dow').size().reindex(days, fill_value=0)
+    hurt = df[df['injured']].groupby('dow').size().reindex(days, fill_value=0)
+    total = healthy + hurt
+    names = {i: [] for i in days}
+    for n, d, inj in zip(df['name'], df['dow'], df['injured']):
+        names[d].append(n + (' (injured)' if inj else ''))
+    t = (today - monday).days
+    x = [f"<b>{WEEK_DAYS[i]}</b>" if i == t else WEEK_DAYS[i] for i in days]
+    hover = ['<br>'.join(sorted(names[i])) or 'no games' for i in days]
+    slots = sum(SLOTS[league].values())
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=x, y=healthy.values, name='Healthy', marker_color=ACC, customdata=hover,
+                         marker=dict(opacity=[1 if i == t else 0.8 for i in days]),
+                         hovertemplate='%{x}: %{y} healthy<br>%{customdata}<extra></extra>'))
+    fig.add_trace(go.Bar(x=x, y=hurt.values, name='Out / day-to-day', marker_color=FAINT, customdata=hover,
+                         hovertemplate='%{x}: %{y} out / day-to-day<br>%{customdata}<extra></extra>'))
+    for xi, v in zip(x, total.values):
+        fig.add_annotation(x=xi, y=v, text=str(int(v)), yanchor='bottom', yshift=2, showarrow=False,
+                           font=dict(color=TXT, size=12))
+    fig.add_hline(y=slots, line=dict(color=MUTED, width=1, dash='dash'),
+                  annotation_text=f'{slots} lineup slots', annotation_position='top left',
+                  annotation_font=dict(color=MUTED, size=11))
+    fig.update_layout(barmode='stack', bargap=0.3)
+    fig.update_yaxes(range=[0, max(int(total.max()), slots) + 2], showgrid=False, visible=False)
+    fig.update_xaxes(showgrid=False, ticks='', tickfont=dict(size=12, color=TXT))
+    sub = (f'{_day_label(monday)} to {_day_label(monday + dt.timedelta(days=6))} · today: {int(total[t])} · '
+           f'week: {int(total.sum())} player-games · green = healthy, grey = out / day-to-day · hover for names')
+    return style_fig(fig, 230, dict(l=6, r=6, t=14, b=6)), sub
+
+
+def games_this_week(league):
+    """My players and how many games each has this week, with the days marked."""
+    df, monday, today = week_games(league)
+    if df.empty:
+        return html.Div(f'No {league} games scheduled this week.', className='tp-empty'), ''
+    t = (today - monday).days
+    days, info = {}, {}
+    for r in df.itertuples(index=False):
+        days.setdefault(r.name, set()).add(r.dow)
+        info.setdefault(r.name, (r.team, r.injured, r.status))
+    order = sorted(days, key=lambda n: (-len(days[n]), n))
+    rows = []
+    for n in order:
+        team, injured, status = info[n]
+        chip = None
+        if injured:
+            out = status.lower().startswith(('out', 'injured', 'suspended', 'not active'))
+            chip = html.Span(status, className='tp-badge' if out else 'tp-badge tp-badge--dtd')
+        dots = [html.Span(WEEK_DAYS[i][0], title=WEEK_DAYS[i],
+                          className='tp-wk-dot' + (' on' if i in days[n] else '') + (' hurt' if injured else '')
+                                    + (' today' if i == t else ''))
+                for i in range(7)]
+        rows.append(html.Div([
+            html.Span(className='tp-wk-swatch', style={'background': COLORS[league].get(n, MUTED)}),
+            html.Span([n, html.Span(ab(team), className='tp-wk-team')], className='tp-wk-name'),
+            chip,
+            html.Span(dots, className='tp-wk-days'),
+            html.Span(f'{len(days[n])} game' + ('' if len(days[n]) == 1 else 's'), className='tp-wk-games'),
+        ], className='tp-wk-row' + (' hurt' if injured else '')))
+    sub = f'{len(order)} players · filled = game day · outlined = today'
+    return html.Div(rows, className='tp-wk-list'), sub
 
 
 def fig_minute_weighted(df, league, window, lab):
@@ -983,11 +1116,16 @@ def _tab_overview():
               sub='Cell = per-game stat (FG% / FT% / 3P% = makes ÷ attempts). Colour = z-score vs league '
                   f'rotation players ({BASELINE_MIN_MPG}+ MPG, season to date); percentage colours are '
                   'volume-weighted; TO inverted so green is good. Sorted by total value.'),
-        _section('Position depth', 'How many of my players can fill each lineup slot, and who they are',
+        _section('Position depth', 'How many of my players can fill each lineup slot, and how many games '
+                 'they play this week',
                  _control('Injured players:', dcc.RadioItems(
                      id='tp-depth-injured', value='exclude', inline=True, className='tp-segmented',
                      options=[{'label': 'Exclude', 'value': 'exclude'}, {'label': 'Include', 'value': 'include'}]))),
-        _card('Players eligible by position', _graph('tp-depth'), accent=True, sub_id='tp-depth-sub'),
+        _row((_card('Players eligible by position', _graph('tp-depth'), accent=True, sub_id='tp-depth-sub'),
+               'col-lg-6 col-12'),
+             (html.Div([_card('Players with a game, by day', _graph('tp-week-days'), sub_id='tp-week-days-sub'),
+                        _card('Games this week', html.Div(id='tp-week-list'), sub_id='tp-week-list-sub')]),
+              'col-lg-6 col-12')),
         _section('Minutes-played weighted production', 'The category picker applies to this section',
                  _control('Category:', dcc.Dropdown(id='tp-category', options=CATEGORY_OPTIONS, value='PTS',
                                                     clearable=False))),
@@ -1067,6 +1205,17 @@ def update_overview(league, window, lab):
 def update_position_depth(league, choice):
     include = choice == 'include'
     return fig_position_depth(league, include), position_depth_sub(league, include)
+
+
+@app_inst.callback(
+    Output('tp-week-days', 'figure'), Output('tp-week-days-sub', 'children'),
+    Output('tp-week-list', 'children'), Output('tp-week-list-sub', 'children'),
+    Input('tp-league', 'value'),
+)
+def update_games_this_week(league):
+    fig, fig_sub = fig_games_by_day(league)
+    rows, rows_sub = games_this_week(league)
+    return fig, fig_sub, rows, rows_sub
 
 
 @app_inst.callback(
