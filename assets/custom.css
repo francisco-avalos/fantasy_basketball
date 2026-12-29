@@ -672,6 +672,29 @@ input[type="number"]:focus,
 .tp-bar-fill { background: #00bc8c; height: 100%; }
 .tp-pct { font-weight: 600; }
 
+/* games this week (Position depth, right half) */
+.tp-wk-list { font-size: 0.85rem; }
+.tp-wk-row {
+  display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border-light);
+}
+.tp-wk-row:last-child { border-bottom: none; }
+.tp-wk-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.tp-wk-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary);
+}
+.tp-wk-row.hurt .tp-wk-name { color: var(--text-secondary); }
+.tp-wk-team { color: var(--text-muted); font-size: 0.75rem; margin-left: 6px; }
+.tp-wk-days { display: flex; gap: 3px; flex: none; }
+.tp-wk-dot {
+  width: 18px; height: 18px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 0.65rem; color: var(--text-muted); border: 1px solid var(--border);
+}
+.tp-wk-dot.on { background: #00bc8c; border-color: #00bc8c; color: #0f1117; font-weight: 600; }
+.tp-wk-dot.on.hurt { background: #4a5568; border-color: #4a5568; color: var(--text-primary); }
+.tp-wk-dot.today { box-shadow: 0 0 0 1.5px var(--text-primary); }
+.tp-wk-games { width: 60px; text-align: right; font-weight: 600; flex: none; font-variant-numeric: tabular-nums; }
+.tp-badge.tp-badge--dtd { background: rgba(245, 166, 35, 0.16); color: #f5a623; }
+
 /* players currently out */
 .tp-out-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; padding: 4px 0 6px;
