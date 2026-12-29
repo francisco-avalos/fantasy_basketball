@@ -365,6 +365,29 @@ WHERE day >= %s;
 '''
 
 
+week_games_qry='''
+WITH wk AS (                                   -- this Monday .. next Sunday (Pacific)
+    SELECT week_starting_monday AS wk_start, week_ending_sunday + INTERVAL 7 DAY AS wk_end
+    FROM basketball.calendar
+    WHERE day = DATE(UTC_TIMESTAMP() - INTERVAL 8 HOUR)
+),
+team_games AS (                                -- one row per team per game, so the join below is on =
+    SELECT DATE(S.start_time - INTERVAL 8 HOUR) AS game_date, S.home_team AS team
+    FROM basketball.high_level_nba_team_schedules S JOIN wk
+      ON S.start_time >= wk.wk_start AND S.start_time < wk.wk_end + INTERVAL 2 DAY
+    UNION ALL
+    SELECT DATE(S.start_time - INTERVAL 8 HOUR), S.away_team
+    FROM basketball.high_level_nba_team_schedules S JOIN wk
+      ON S.start_time >= wk.wk_start AND S.start_time < wk.wk_end + INTERVAL 2 DAY
+)
+SELECT R.league, R.name, R.team, R.injury_status, G.game_date
+FROM basketball.forecast_roster R
+JOIN team_games G ON G.team = R.team
+JOIN wk ON G.game_date BETWEEN wk.wk_start AND wk.wk_end
+ORDER BY R.league, G.game_date, R.name;
+'''
+
+
 ####################################################################################################
 # 000 - DEFINE AND DB CONNECT
 ####################################################################################################
@@ -468,6 +491,7 @@ def team_performance_data(connection):
         'player_curves_df': fetch(injury_player_curves_qry),
         'fa_curves_df':     fetch(fa_injury_curves_qry),
         'forecast_roster_df': fetch(forecast_roster_qry),     # live_* name -> slug, per league
+        'week_games_df':     fetch(week_games_qry),
     }
 
 
