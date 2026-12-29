@@ -25,7 +25,7 @@ from dash.exceptions import PreventUpdate
 from app.dash_create import app_inst
 from app.callbacks import get_connection_from_pool, close_connection
 from app.team_performance import style_fig, empty_fig, _card, _section, _fmt_day, GRAPH_CONFIG, TXT, MUTED, FAINT, \
-    ACC, RED, AMBER
+    ACC, RED, AMBER, ab
 from shared.data_imports import forecast_page_data
 from shared import season_calendar
 
@@ -64,14 +64,6 @@ HEALTH = _d.get('health_df', pd.DataFrame())
 READY = not (ROSTER.empty or RUNS.empty or FC.empty)
 RUN_DATE = str(RUNS['run_date'].iloc[0]) if not RUNS.empty else None
 
-ABBR = {'ATLANTA_HAWKS': 'ATL', 'BOSTON_CELTICS': 'BOS', 'BROOKLYN_NETS': 'BKN', 'CHARLOTTE_HORNETS': 'CHA',
-        'CHICAGO_BULLS': 'CHI', 'CLEVELAND_CAVALIERS': 'CLE', 'DALLAS_MAVERICKS': 'DAL', 'DENVER_NUGGETS': 'DEN',
-        'DETROIT_PISTONS': 'DET', 'GOLDEN_STATE_WARRIORS': 'GSW', 'HOUSTON_ROCKETS': 'HOU', 'INDIANA_PACERS': 'IND',
-        'LOS_ANGELES_CLIPPERS': 'LAC', 'LOS_ANGELES_LAKERS': 'LAL', 'MEMPHIS_GRIZZLIES': 'MEM', 'MIAMI_HEAT': 'MIA',
-        'MILWAUKEE_BUCKS': 'MIL', 'MINNESOTA_TIMBERWOLVES': 'MIN', 'NEW_ORLEANS_PELICANS': 'NOP',
-        'NEW_YORK_KNICKS': 'NYK', 'OKLAHOMA_CITY_THUNDER': 'OKC', 'ORLANDO_MAGIC': 'ORL', 'PHILADELPHIA_76ERS': 'PHI',
-        'PHOENIX_SUNS': 'PHX', 'PORTLAND_TRAIL_BLAZERS': 'POR', 'SACRAMENTO_KINGS': 'SAC', 'SAN_ANTONIO_SPURS': 'SAS',
-        'TORONTO_RAPTORS': 'TOR', 'UTAH_JAZZ': 'UTA', 'WASHINGTON_WIZARDS': 'WAS'}
 ACTUAL, AVG10 = '#5dade2', '#a0aec0'
 MODEL_COLORS = ['#3498db', '#9b59b6', '#f39c12', '#e67e22', '#1abc9c', '#ec7063', '#f1c40f', '#85929e']
 SPARK = '▁▂▃▄▅▆▇█'
@@ -79,11 +71,6 @@ WINDOW_OPTIONS = [{'label': 'Last 20 games', 'value': 20}, {'label': 'Last 30 ga
                   {'label': 'Last 60 games', 'value': 60}, {'label': 'All loaded (~15 months)', 'value': 0}]
 LEAGUE_OPTIONS = [{'label': 'ESPN', 'value': 'espn'}, {'label': 'Yahoo', 'value': 'yahoo'}]
 HEALTHY = {'', 'ACTIVE', 'NORMAL', 'NONE'}
-
-
-def ab(team):
-    t = str(team or '').replace('Team.', '')
-    return ABBR.get(t, t[:3])
 
 
 def label_of(slug, model):
