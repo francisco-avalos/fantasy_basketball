@@ -304,6 +304,39 @@ def publish_curves(df, model, groups):
     return pd.concat(out, ignore_index=True)
 
 
+# A refit on every episode can diverge even when the same model scored well on the holdout (spline PH did on
+# 2026-12-29, on the episodes blended with the NBA report: every group's median came out 3 days). So the published
+# curves are checked against each group's Kaplan-Meier curve before they are written, and a champion whose curves
+# fail falls back to the next-best model on the holdout. Healthy log-normal curves: mean gap 0.067, max 0.13.
+CHECK_DAYS, CHECK_MIN_EPISODES = [7, 14, 30], 40
+CURVE_GAP_MEAN, CURVE_GAP_MAX = 0.10, 0.35
+
+
+def curve_gaps(full, curves):
+    """|published S(t) - KM| at CHECK_DAYS, averaged per group (current-era groups with 40+ episodes).
+    -> (mean gap, max gap, worst group)."""
+    recent = full[full['era'] == CURRENT_ERA]
+    gaps = {}
+    for g, d in recent.groupby('model_group'):
+        cv = curves[(curves['injury'] == g) & curves['days'].isin(CHECK_DAYS)].sort_values('days')['probabilities']
+        if len(d) < CHECK_MIN_EPISODES or len(cv) != len(CHECK_DAYS):
+            continue
+        km = KaplanMeierFitter().fit(d['T'], d['E']).survival_function_at_times(CHECK_DAYS).values
+        gaps[g] = float(np.abs(km - cv.values).mean())
+    if not gaps:
+        return 0.0, 0.0, None
+    worst = max(gaps, key=gaps.get)
+    return float(np.mean(list(gaps.values()))), gaps[worst], worst
+
+
+def curves_ok(full, curves, name):
+    mean, mx, worst = curve_gaps(full, curves)
+    ok = mean <= CURVE_GAP_MEAN and mx <= CURVE_GAP_MAX
+    print(f'curve check ({name}): mean gap to Kaplan-Meier {mean:.3f} (max {CURVE_GAP_MEAN}), '
+          f'worst {worst} {mx:.3f} (max {CURVE_GAP_MAX}) -> {"ok" if ok else "FAILED"}')
+    return ok
+
+
 def current_episodes(full, today):
     """Episodes still open (no return logged and no game since the out date) that started within CURRENT_DAYS."""
     today = pd.Timestamp(today)
@@ -490,19 +523,30 @@ def main():
         scores.to_csv(TMP + 'injury_model_comparison.csv')
         if args.plot:
             plot(test, preds, ROOT + 'mockups/survival_model_holdout.png')
-        champion = scores['ibs_1_60'].idxmin()
-        print(f'\nchampion (lowest integrated Brier): {champion}')
+        ranked = list(scores['ibs_1_60'].sort_values().index)
+        print(f'\nchampion (lowest integrated Brier): {ranked[0]}')
+    else:
+        ranked = [champion]
+
+    # refit on every episode; a model whose curves fail the check gives way to the next-best one
+    for champion in ranked:
+        model, full, groups = fit_champion(df, champion)
+        curves = publish_curves(full, model, groups)
+        if curves_ok(full, curves, champion) or args.champion:
+            break
+        print(f'  {champion} refit rejected; trying the next model on the holdout')
+    else:
+        raise SystemExit('every model failed the curve check; injury_probabilities left as it was')
+    if not args.champion:
         holdout_rows = score_rows(scores, dt.date.today(), 'refit_holdout', champion,
                                   f'{TEST_FROM_SEASON}-{int(df.season.max())}', f'<{TEST_FROM_SEASON}',
                                   len(train), len(test))
-
-    model, full, groups = fit_champion(df, champion)
+        print(f'published model: {champion}')
     if isinstance(model, Lifelines):
         summ = model.model.summary
         keep = [i for i in summ.index if not str(i[1] if isinstance(i, tuple) else i).startswith('g_')]
         print('\ncovariate effects (excluding group dummies):')
         print(summ.loc[keep, ['coef', 'exp(coef)', 'p']].round(3).to_string())
-    curves = publish_curves(full, model, groups)
     med = curves[curves.probabilities <= .5].groupby('injury')['days'].min()
     print(f'\n{curves.injury.nunique()} curves; median in-season days out, longest first:')
     print(med.sort_values(ascending=False).head(15).to_string())

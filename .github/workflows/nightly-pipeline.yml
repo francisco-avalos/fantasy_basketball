@@ -57,17 +57,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The injury scrape (pro_sports_transactions) runs in its own Python 3.11 venv, like the
-      # basketball-prosports-vclaude-env conda env locally.
-      - uses: actions/setup-python@v5
-        id: py311
-        with:
-          python-version: '3.11'
-      - name: Install the injury-scrape venv
-        run: |
-          ${{ steps.py311.outputs.python-path }} -m venv "$RUNNER_TEMP/prosports"
-          "$RUNNER_TEMP/prosports/bin/pip" install -q --disable-pip-version-check \
-            pro_sports_transactions==1.1.2 pandas==2.3.3 mysql-connector-python==9.7.0
+      # Retired 2026-12-29 with the prosportstransactions scrape (Cloudflare-blocked since 2026-11-24): the
+      # injury chain now reads the NBA's official injury report (pipeline/raw_nba_injury_history.py), which
+      # needs no browser proxy and no second Python. Kept commented in case it's ever needed again.
+      # # The injury scrape (pro_sports_transactions) runs in its own Python 3.11 venv, like the
+      # # basketball-prosports-vclaude-env conda env locally.
+      # - uses: actions/setup-python@v5
+      #   id: py311
+      #   with:
+      #     python-version: '3.11'
+      # - name: Install the injury-scrape venv
+      #   run: |
+      #     ${{ steps.py311.outputs.python-path }} -m venv "$RUNNER_TEMP/prosports"
+      #     "$RUNNER_TEMP/prosports/bin/pip" install -q --disable-pip-version-check \
+      #       pro_sports_transactions==1.1.2 pandas==2.3.3 mysql-connector-python==9.7.0
 
       # Everything else: Python 3.9, matching basketball-env-useme-v11052026. Set up last so it's `python`.
       - uses: actions/setup-python@v5
@@ -80,15 +83,15 @@ jobs:
           pip install -q --disable-pip-version-check --no-deps torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
           pip install -q --disable-pip-version-check --no-deps -r requirements-pipeline.txt
 
-      # Unflare solves prosportstransactions' Cloudflare challenge (shared/injury_pipeline.py -> localhost:5002).
-      - name: Start Unflare
-        run: |
-          docker run -d --name unflare -p 5002:5002 ghcr.io/iamyegor/unflare
-          for i in $(seq 1 45); do
-            curl -s -o /dev/null --max-time 3 http://localhost:5002/ && { echo "Unflare up after $((i*2)) s"; exit 0; }
-            sleep 2
-          done
-          echo "Unflare did not answer; run_scripts will retry and skip the injury chain if it still can't"
+      # # Unflare solves prosportstransactions' Cloudflare challenge (shared/injury_pipeline.py -> localhost:5002).
+      # - name: Start Unflare
+      #   run: |
+      #     docker run -d --name unflare -p 5002:5002 ghcr.io/iamyegor/unflare
+      #     for i in $(seq 1 45); do
+      #       curl -s -o /dev/null --max-time 3 http://localhost:5002/ && { echo "Unflare up after $((i*2)) s"; exit 0; }
+      #       sleep 2
+      #     done
+      #     echo "Unflare did not answer; run_scripts will retry and skip the injury chain if it still can't"
 
       - name: Restore pipeline state
         id: state
@@ -146,7 +149,7 @@ jobs:
           season_year: ${{ vars.SEASON_YEAR }}
           season_start: ${{ vars.SEASON_START }}
           season_end: ${{ vars.SEASON_END }}
-          PROSPORTS_PYTHON: ${{ runner.temp }}/prosports/bin/python
+          # PROSPORTS_PYTHON: ${{ runner.temp }}/prosports/bin/python   (retired 2026-12-29)
           PYTHONUNBUFFERED: '1'
         run: python -m pipeline.run_scripts --list ${{ inputs.list || 'small' }}
 
@@ -186,9 +189,9 @@ jobs:
           PYTHONUNBUFFERED: '1'
         run: python -m pipeline.forecast_drift_monitor
 
-      - name: Unflare logs (on failure)
-        if: failure()
-        run: docker logs --tail 60 unflare || true
+      # - name: Unflare logs (on failure)
+      #   if: failure()
+      #   run: docker logs --tail 60 unflare || true
 
       - name: Save pipeline state
         if: always()

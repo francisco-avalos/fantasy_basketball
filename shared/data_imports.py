@@ -355,13 +355,12 @@ WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM basketball.nba_injury_stat
     AND slug IS NOT NULL;
 '''
 
-# Fantasy-platform injury status, written by pipeline/my_team_stats.py.
-# This season's prosportstransactions moves: relinquished = placed on IL / ruled out,
-# acquired = activated. Used to find each injured player's note and days out.
-injury_moves_qry='''
-SELECT day, team, acquired, relinquished, notes
-FROM basketball.hist_player_inj
-WHERE day >= %s;
+# Open injury episodes, one per player (pipeline/injury_mapping.py: prosports before 2021-10-19, the NBA
+# injury report after). all_notes holds every note in the episode, ' | '-separated, oldest first.
+injury_open_qry='''
+SELECT slug, player_name, start_date, first_note, all_notes, curve_group, source
+FROM basketball.player_injury_cycles
+WHERE end_reason = 'open' AND slug IS NOT NULL;
 '''
 
 
@@ -481,7 +480,7 @@ def team_performance_data(connection):
         'injury_curves_df': fetch(injury_curves_qry),
         'espn_status_df':   status('live_espn_players'),
         'yahoo_status_df':  status('live_yahoo_players'),
-        'injury_moves_df':  fetch(injury_moves_qry, season_start_str),
+        'injury_open_df':  fetch(injury_open_qry),
         # note -> taxonomy labels written by pipeline/injury_mapping.py (empty before the 2026-11-08 migration)
         'injury_notes_df':  fetch(injury_notes_qry),
         'espn_positions_df': fetch(espn_positions_qry),

@@ -6,8 +6,8 @@ day's box scores, rosters, ESPN injury snapshot and injury episodes).
     python -m pipeline.run_scripts --list full      # no prompt: include it
 
 Exits 1 if any step failed, so a scheduler (GitHub Actions: .github/workflows/nightly-pipeline.yml)
-marks the run as failed. On Linux / CI it expects Docker and the unflare container to be started by
-the caller; PROSPORTS_PYTHON names the interpreter for the injury scrape there.
+marks the run as failed. The injury chain reads the NBA's official injury report (no Docker / Unflare
+since 2026-12-29, when the prosportstransactions scrape was retired).
 """
 import os
 import sys
@@ -50,11 +50,17 @@ def module_cmd(script):
 
 # ---------------------------------------------------------------------------
 # Injury chain, run after either list (it needs last night's box scores from historicals.py):
-#   1. historical_basketball_injury_data_updated  in basketball-prosports-vclaude-env, which
-#      needs the Unflare container, which needs Docker Desktop: both are started here if needed
-#   2. injury_mapping                              in this env (basketball-env-useme-v11052026)
+#   1. raw_nba_injury_history                      the NBA's official injury report PDFs, day after the latest
+#                                                  stored report -> yesterday (one request a day)
+#   2. injury_mapping --source blend               episodes from the NBA report -> nba_player_injury_cycles, and
+#                                                  prosportstransactions history blended with them ->
+#                                                  player_injury_cycles (what the models read)
 #   3. injury_probabilities_basketball             in this env, at most once every 30 days
-# Docker / Unflare are put back the way they were found (stopped, quit) when the chain ends.
+#   4. injury_player_curves                        one curve per player out today
+# Retired 2026-12-29: the prosportstransactions scrape (historical_basketball_injury_data_updated in
+# basketball-prosports-vclaude-env, behind the Unflare container and Docker Desktop). It has hit a Cloudflare
+# challenge since 2026-11-24; hist_player_inj stays as the history it holds. The code that started Docker /
+# Unflare is kept below, unused, in case it's ever needed again.
 # ---------------------------------------------------------------------------
 ENVS_DIR = os.path.dirname(os.path.dirname(os.path.dirname(sys.executable)))   # .../anaconda3/envs
 PROSPORTS_PYTHON = (os.environ.get('PROSPORTS_PYTHON')
@@ -142,20 +148,26 @@ def probabilities_due():
 
 def run_injury_chain():
 	print('======= Injury data\n')
-	if not os.path.exists(PROSPORTS_PYTHON):
-		print(f'Skipping injury data: {PROSPORTS_PYTHON} not found')
-		return False
-	ok, opened_docker, started_unflare = start_unflare()
-	try:
-		scraped = ok and run_step('historical_basketball_injury_data_updated.py',
-		                          [PROSPORTS_PYTHON, '-m', 'pipeline.historical_basketball_injury_data_updated'])
-	finally:
-		stop_unflare(opened_docker, started_unflare)
-	if not scraped:
-		print('Injury scrape did not finish; skipping injury_mapping and the probabilities refit.')
+	# --- retired 2026-12-29: prosportstransactions scrape (see the note above) ---
+	# if not os.path.exists(PROSPORTS_PYTHON):
+	# 	print(f'Skipping injury data: {PROSPORTS_PYTHON} not found')
+	# 	return False
+	# ok, opened_docker, started_unflare = start_unflare()
+	# try:
+	# 	scraped = ok and run_step('historical_basketball_injury_data_updated.py',
+	# 	                          [PROSPORTS_PYTHON, '-m', 'pipeline.historical_basketball_injury_data_updated'])
+	# finally:
+	# 	stop_unflare(opened_docker, started_unflare)
+	# if not scraped:
+	# 	print('Injury scrape did not finish; skipping injury_mapping and the probabilities refit.')
+	# 	chime.error()
+	# 	return False
+	fetched = run_step('raw_nba_injury_history.py', module_cmd('raw_nba_injury_history.py'))
+	if not fetched:
+		# a stopped fetch keeps every report it stored; episodes are still rebuilt from what's there
+		print('NBA injury report fetch did not finish; building episodes from the reports already stored.')
 		chime.error()
-		return False
-	if not run_step('injury_mapping.py', module_cmd('injury_mapping.py')):
+	if not run_step('injury_mapping.py --source blend', module_cmd('injury_mapping.py') + ['--source', 'blend']):
 		chime.error()
 		return False
 	if probabilities_due():
@@ -172,7 +184,7 @@ def run_injury_chain():
 		chime.error()
 		return False
 	chime.success()
-	return True
+	return fetched
 
 
 chime.theme('mario')

@@ -137,9 +137,9 @@ failed**, listing them. `chime` is skipped under `CI=true` or when it isn't inst
 **Nightly on GitHub Actions:** `.github/workflows/nightly-pipeline.yml` runs
 `python -m pipeline.run_scripts --list small` at 15:17 UTC, 7:17 AM PST / 8:17 AM PDT, best-effort: GitHub can start it hours late (and on demand: Actions → Nightly pipeline →
 Run workflow) on `ubuntu-24.04` (not `ubuntu-latest`: 26.04 has no prebuilt Python 3.9), against RDS. Python 3.9 from `requirements-pipeline.txt` (pinned from
-this env, installed `--no-deps`; torch from the CPU index), a 3.11 venv for the injury scrape
-(`PROSPORTS_PYTHON`), and the published `ghcr.io/iamyegor/unflare` image (amd64; the local `unflare`
-container is an arm64 build from `~/Downloads/Unflare-main`). DB / ESPN / Anthropic credentials are
+this env, installed `--no-deps`; torch from the CPU index). The 3.11 venv for the prosports injury scrape
+(`PROSPORTS_PYTHON`) and the `ghcr.io/iamyegor/unflare` image step are commented out since 2026-12-29 (the
+NBA report needs neither; the local `unflare` container is an arm64 build from `~/Downloads/Unflare-main`). DB / ESPN / Anthropic credentials are
 repo **secrets**, season dates repo **variables** (the workflow header lists them). `mlflow/` and the two
 `tmp_data` state files ride in the Actions cache between runs, so the runner's MLflow store and
 `deep_cache` are **separate from this laptop's**. GitHub evicts a cache entry after 7 days unused, so they
@@ -161,16 +161,17 @@ run summary plus a `::warning` annotation per alert (see **Injury drift monitori
 
 Both lists run `historicals.py` then `espn_player_positions.py` (positions + the day's ESPN injury
 snapshot; slugs are matched against the box scores just loaded). After either list it runs the **injury
-chain** (`run_injury_chain()`), with exit codes checked:
-`historical_basketball_injury_data_updated` in `basketball-prosports-vclaude-env` (its interpreter
-is found next to the current env), then `injury_mapping`, then `injury_probabilities_basketball` if
+chain** (`run_injury_chain()`), with exit codes checked: `raw_nba_injury_history` (the NBA's official
+injury report; a failed fetch is reported and the chain goes on with the stored reports), then
+`injury_mapping --source blend`, then `injury_probabilities_basketball` if
 the date in `tmp_data/injury_probabilities_last_run.txt` is 30+ days old (written on success; delete
 it to force a refit), then `injury_player_curves` (every night). **`points_forecast.py` runs last**, after
 the chain, because it reads the box scores, rosters, ESPN snapshot and injury episodes; it still runs when the
-chain failed (with yesterday's episodes). On macOS it opens Docker Desktop (`open -g -a Docker`) and `docker start unflare`
-when port 5002 isn't answering, and stops/quits whichever of the two it started (on Linux the caller
-starts Docker and the container). A failed scrape skips
-the later steps. Run `run_scripts.py` itself in `basketball-env-useme-v11052026`.
+chain failed (with yesterday's episodes). Run `run_scripts.py` itself in `basketball-env-useme-v11052026`.
+**Retired 2026-12-29:** the prosportstransactions scrape (`historical_basketball_injury_data_updated` in
+`basketball-prosports-vclaude-env`, Docker + Unflare) is commented out in `run_scripts.py` and the workflow; it had
+hit a Cloudflare challenge since 2026-11-24. `start_unflare` / `stop_unflare` are kept, unused. The notes below on
+Unflare apply only if it's revived.
 ⚠️ **An open port 5002 doesn't mean Unflare is ready.** Docker accepts connections as soon as the
 container starts, ~1 s before the Node server inside listens, and those requests are reset.
 `pro_sports_transactions` logs the reset (`Unflare request failed: [Errno 54]`) but returns an
@@ -195,11 +196,11 @@ connection config for this to work.
 | `espn_player_positions.py` | ESPN fantasy player list (view `kona_player_info`, one request: slots, pro team, `injuryStatus`) | `espn_player_positions` (replaced), `nba_injury_status` (one snapshot per day, kept) |
 | `high_level_nba_team_stats.py` / `_schedules.py` | bbref | `high_level_nba_team_stats`, `high_level_nba_team_schedules` |
 | `injured_report.py` | requests + BeautifulSoup | `injured_player_news`, `injured_player_news_yh` |
-| `historical_basketball_injury_data_updated.py` | prosportstransactions via Unflare | `hist_player_inj` |
-| `injury_mapping.py` | `hist_player_inj` + box scores → episodes; notes → taxonomy (regex, then Claude) | `player_injury_cycles`, `injury_note_classification` |
+| `historical_basketball_injury_data_updated.py` | prosportstransactions via Unflare; retired from the nightly run 2026-12-29 | `hist_player_inj` (history, frozen) |
+| `injury_mapping.py` | `hist_player_inj` and/or `raw_nba_injury_history` + box scores → episodes; notes → taxonomy (regex, then Claude) | `player_injury_cycles` (blend), `nba_player_injury_cycles`, `injury_note_classification` |
 | `injury_probabilities_basketball.py` | `player_injury_cycles` → survival models, champion on a holdout | `injury_probabilities`, `injury_model_evaluations` |
 | `injury_player_curves.py` | `player_injury_cycles` → the published champion refit (~5 s), one curve per player out today | `injury_player_curves` |
-| `raw_nba_injury_history.py` | the NBA's official injury report PDFs (`ak-static.cms.nba.com/referee/injury/`), the day's last report; not in `run_scripts.py` yet | `raw_nba_injury_history` (raw rows, one per player per report) |
+| `raw_nba_injury_history.py` | the NBA's official injury report PDFs (`ak-static.cms.nba.com/referee/injury/`), the day's last report; nightly from `run_injury_chain` | `raw_nba_injury_history` (raw rows, one per player per report) |
 | `injury_drift_monitor.py` | `player_injury_cycles` + `injury_probabilities` + box scores / schedules, weekly | `injury_model_monitoring`, `injury_model_evaluations` |
 | `forecast_drift_monitor.py` | `points_forecasts` + `model_runs` + box scores, `nba_injury_status`, the forecast inputs; weekly (nightly in a season's first 30 in-season days) | `forecast_model_monitoring` |
 | `nba_season_dates.py` | `season_dates.csv` as is (start, end, special_start, special_end as DATE); run by hand when the CSV changes, not in `run_scripts.py` | `nba_season_dates` (replaced) |
@@ -277,6 +278,24 @@ injury type and non-medical reason; a curve group is e.g. `knee:sprain`. Regex l
 pin a correction, since the pipeline never overwrites those rows.
 `--dry-run` / `--no-llm` / `--audit N` are the flags.
 
+**Two sources** (`--source blend|prosports|nba`, default `blend`, 2026-12-29). The NBA report is turned into
+the same out / returned rows (`nba_events`), so both run through one builder:
+- **NBA out row:** the first game he missed while listed Out, or Doubtful / Questionable and he didn't play;
+  again when the reason changes. "(DTD)" when any report had him Questionable / Doubtful for that game.
+  "Return to Competition Reconditioning" continues the open absence. G League rows are skipped.
+- **NBA return row:** the first team game with a filed report that no longer lists him (he plays within 21
+  days), or one where he's Available / Probable and sits. Those closures are `end_reason='report_cleared'`.
+- **Tables:** `nba_player_injury_cycles` = report episodes only (2021-10-19 on); `player_injury_cycles` =
+  prosports episodes starting before 2021-10-19 (`BLEND_CUTOVER`, the first report) + report episodes after;
+  a report episode inside a prosports episode still open at the cutover is dropped. Column `source` says which.
+  Needs `sql_files/migrations/2026-12-29_nba_injury_cycles.sql` (run 2026-12-29; it saved the prosports-only
+  table as `player_injury_cycles_prosports_20261229`).
+- **Why a cutover, not a merge** (comparison 2026-12-29, 2021-10-19 → 2026-11-23): 96% of prosports
+  episodes have a report counterpart, 96% start within a day, regions agree 98.5%. The report adds 1,287
+  episodes (rest, not with team, trade pending, one-game absences) and has no out-for-season /
+  out-indefinitely / stated-window wording, so those covariates are 0 for every episode from 2021-10-19 on.
+  The cutover is also the model's reference era (2021+).
+
 **`injury_probabilities_basketball.py`**:
 - Fits four candidates on seasons before 2023 and scores them on 2023+:
   KM per group, log-normal AFT, Weibull AFT, and spline PH (Royston-Parmar).
@@ -288,7 +307,11 @@ pin a correction, since the pipeline never overwrites those rows.
   missing flagged). Bench players miss games for non-injury reasons too, so their
   episodes looked longer. Holdout with it: IBS 0.0801 → 0.0796, C-index 0.6245 → 0.6311.
   The published population curves use `pre_mpg_10` = max(his value, 20), i.e. a rotation player.
-- Refits the lowest-IBS model on everything (log-normal AFT as of 2026-11-08).
+- Refits the lowest-IBS model on everything (log-normal AFT as of 2026-11-08), then checks its published curves
+  against each current-era group's Kaplan-Meier at days 7 / 14 / 30 (groups with 40+ episodes): mean gap > 0.10
+  or any group > 0.35 rejects it and the next model on the holdout is tried (`curves_ok`). Spline PH won the
+  holdout on the blended episodes on 2026-12-29 but its full refit diverged (every median 3 days, mean gap 0.13);
+  log-normal passed at 0.067. With `--champion` the check only warns.
 - Writes one population-average curve per group at the current era, days 0–150,
   with `DELETE` + `INSERT` in one transaction.
 - `injury` now holds a curve group (`knee:sprain`, `injury:other`,
@@ -306,10 +329,10 @@ today, from **that absence's own inputs** (group, stated window, surgery, DTD, a
 `pre_mpg_10`), days 0–150 from the episode start, to `injury_player_curves` (replaced every run; ~70 players).
 The Injuries tab draws it next to the group curve; `points_forecast` uses it for "back by game k".
 
-### The NBA injury report (raw, not wired in yet)
+### The NBA injury report
 
-`pipeline/raw_nba_injury_history.py` stores the league's official injury report as printed, separate from the
-prosportstransactions chain (which it doesn't touch). That scrape has hit a Cloudflare challenge since 2026-11-24.
+`pipeline/raw_nba_injury_history.py` stores the league's official injury report as printed. Since 2026-12-29 it's
+the injury chain's source (nightly from `run_injury_chain`; `injury_mapping` builds the episodes).
 - **Source:** PDFs at `Injury-Report_YYYY-MM-DD_HH_MM{AM|PM}.pdf` (from 2025-12-22, every 15 minutes) or
   `_HH{AM|PM}.pdf` (hourly; the `_05PM` file is titled 05:30 PM). They exist back to 2021-10-19 and stay online.
 - **Missing vs blocked:** a missing file is a 403 with S3's `AccessDenied` XML. Any other 403, or a 4th
@@ -323,8 +346,9 @@ prosportstransactions chain (which it doesn't touch). That scrape has hit a Clou
   one row with reason `NOT YET SUBMITTED`. Available players often have reason `-`. The 15-minute era drops the
   `;` in reasons ("Left Thumb Sprain" vs "Left Thumb; Sprain").
 - **Env:** needs `pdfplumber` 0.11.8, installed into `basketball-env-useme-v11052026` on 2026-12-03 (it added
-  pdfplumber, pdfminer.six and pypdfium2; nothing else changed). It isn't in `requirements-pipeline.txt` yet.
-- **Loaded:** 2026-10-20 → 2026-12-02 (44 reports, 5,552 rows). Backfill earlier seasons with `--start` / `--end`.
+  pdfplumber, pdfminer.six and pypdfium2; nothing else changed), all three pinned in `requirements-pipeline.txt`.
+- **Loaded:** 2021-10-19 → 2026-12-28, every regular-season game day (backfilled 2026-12-29, 1,219 reports,
+  ~130k rows, ~2 h at the scraper's pace). The 97 days with no report are All-Star breaks and June after the Finals.
 
 ### Injury drift monitoring
 
@@ -339,9 +363,9 @@ creates `injury_model_monitoring` (one row per check × unit × metric per run, 
 `sql_files/migrations/` is gitignored, so the file is local only.
 
 The four checks:
-- **data_quality**: the injury log and box scores are fresh in season (>3 / >2 days is an alert).
-  It also flags game days in the last 60 days with no box scores or no injury moves, and an
-  unmatched-episode share above 2%.
+- **data_quality**: the NBA injury report and box scores are fresh in season (>2 / >2 days is an alert).
+  It also flags game days in the last 60 days with no box scores or no same-day NBA report, and an
+  unmatched-episode share above 2%. (It read `hist_player_inj` until 2026-12-29.)
 - **season_backtest**: fits the published model on seasons before the latest completed one and
   scores that season. Alert if IBS rises >10% over the previous season's backtest, or calibration
   MAE is >0.06. C-index is info only. Rows go to `injury_model_evaluations` as `season_backtest`.

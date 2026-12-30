@@ -15,8 +15,9 @@ Each report lists that day's games and the next day's. So the day's **last** rep
 pre-game status of that day's games, plus an early status for the next day's: one request per day
 gives two snapshots per game. --slots adds fixed times (e.g. 17:00, the day-before deadline report).
 
-This is a separate, raw source. It does not touch hist_player_inj, player_injury_cycles or anything
-in the current injury chain.
+Raw rows only. Since 2026-12-29 this is the injury chain's source: run_scripts.py runs it nightly, then
+pipeline/injury_mapping.py --source blend turns these rows into episodes (nba_player_injury_cycles, and
+player_injury_cycles from 2021-10-19 on). hist_player_inj (prosportstransactions) is kept as history.
 
 Columns kept as printed (whitespace collapsed): game_time "07:00 (ET)", team "Denver Nuggets",
 player_name "Holmes II, DaRon", reason "Injury/Illness - Left Thumb; Sprain" (the 15-minute era drops

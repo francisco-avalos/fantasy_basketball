@@ -88,7 +88,9 @@ def query(sql, params=()):
 def check_data_quality(today):
     out = []
     in_season = bool(cal.is_in_season(pd.Timestamp(today)))
-    for metric, sql, max_age in [('injury_log_age_days', 'SELECT MAX(day) FROM basketball.hist_player_inj', 3),
+    # the injury source is the NBA's official report since 2026-12-29 (hist_player_inj is frozen history now)
+    for metric, sql, max_age in [('injury_report_age_days',
+                                  'SELECT DATE(MAX(report_ts)) FROM basketball.raw_nba_injury_history', 2),
                                  ('box_score_age_days', 'SELECT MAX(date) FROM basketball.historical_player_data', 2)]:
         last = query(sql).iloc[0, 0]
         age = (today - pd.Timestamp(last).date()).days if last is not None else None
@@ -101,15 +103,17 @@ def check_data_quality(today):
     game_days = set(pd.to_datetime(sched['start_time'], utc=True).dt.tz_convert('US/Eastern').dt.date)
     game_days = sorted(d for d in game_days if start <= d < today)
     box = set(query('SELECT DISTINCT date FROM basketball.historical_player_data WHERE date >= %s', (start,))['date'])
-    inj = set(query('SELECT DISTINCT day FROM basketball.hist_player_inj WHERE day >= %s', (start,))['day'])
+    inj = set(query('SELECT DISTINCT game_date FROM basketball.raw_nba_injury_history '
+                    'WHERE game_date >= %s AND DATE(report_ts) = game_date', (start,))['game_date'])
     no_box = [d for d in game_days if d < today - dt.timedelta(days=1) and d not in box]
     no_inj = [d for d in game_days if d <= today - dt.timedelta(days=2) and d not in inj]
     fmt = lambda ds: ', '.join(str(d) for d in ds[:8]) + (f' (+{len(ds) - 8} more)' if len(ds) > 8 else '')
     out.append(row('data_quality', 'game_days_without_box_scores', len(no_box), 0, 'alert' if no_box else 'ok',
                    n=len(game_days), detail=fmt(no_box) or f'all {len(game_days)} scheduled game days in the last 60 have box scores'))
-    out.append(row('data_quality', 'game_days_without_injury_moves', len(no_inj), 0, 'alert' if no_inj else 'ok',
-                   n=len(game_days), detail=(fmt(no_inj) + ': re-fetch these days (a failed fetch, or a genuinely quiet day)')
-                   if no_inj else 'every scheduled game day in the last 60 has injury transactions'))
+    out.append(row('data_quality', 'game_days_without_injury_report', len(no_inj), 0, 'alert' if no_inj else 'ok',
+                   n=len(game_days), detail=(fmt(no_inj) + ': no same-day NBA injury report stored; re-run '
+                                             'raw_nba_injury_history --start/--end for these days')
+                   if no_inj else 'every scheduled game day in the last 60 has its NBA injury report'))
 
     um = query('SELECT AVG(slug IS NULL) AS share, COUNT(*) AS n FROM basketball.player_injury_cycles '
                'WHERE start_date >= %s', (today - dt.timedelta(days=RECENT_DAYS),))
@@ -321,7 +325,7 @@ def summarize(rows, run_date, today):
             detail = '; '.join(f'{r["unit"] + " " if r["unit"] else ""}{r["metric"]}: {r["detail"]}' for r in bad[:3])
         else:
             status = '✅ ok'
-            lead = {'data_quality': 'injury_log_age_days', 'season_backtest': 'ibs_1_60',
+            lead = {'data_quality': 'injury_report_age_days', 'season_backtest': 'ibs_1_60',
                     'calibration': 'gap_day14', 'mix_labels': 'psi_category'}[key]
             first = next((r for r in rs if r['metric'] == lead and r['unit'] in ('', 'ALL')), rs[0])
             n_units = len({r['unit'] for r in rs if r['unit'] not in ('', 'ALL')})

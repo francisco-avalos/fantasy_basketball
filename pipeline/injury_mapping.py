@@ -86,7 +86,7 @@ HOLE_MIN_DAYS = 8            # league-wide in-season run with no box scores (All
 CLS_FIELDS = ['category', 'body_region', 'body_part', 'injury_type', 'non_medical_reason', 'is_surgery']
 
 CYCLE_COLUMNS = [
-    'player_key', 'start_date', 'seq', 'slug', 'player_name', 'end_date', 'start_team', 'end_team',
+    'player_key', 'start_date', 'seq', 'source', 'slug', 'player_name', 'end_date', 'start_team', 'end_team',
     'event', 'end_reason', 'calendar_days', 'inseason_days', 'first_note', 'note_key', 'all_notes', 'n_notes',
     'category', 'body_region', 'body_part', 'injury_type', 'non_medical_reason', 'side', 'is_surgery',
     'is_dtd', 'out_for_season', 'out_indefinitely', 'stated_days', 'later_surgery', 'later_out_for_season',
@@ -195,6 +195,185 @@ def map_players(hist, games, births):
                 slugs = [s for s in slugs if str(births.get(s, ''))[:10] == m.group(1)] or slugs
         mapping[raw] = slugs[0] if len(slugs) == 1 else None
     return mapping
+
+
+# ---------------------------------------------------------------------------
+# Second source: the NBA's official injury report (basketball.raw_nba_injury_history)
+# ---------------------------------------------------------------------------
+# The report lists, for each game, every player with a status (Out / Doubtful / Questionable / Probable /
+# Available) and a reason. pipeline/raw_nba_injury_history.py stores the day's last report, so each game has its
+# final pre-game status. nba_events() turns it into the same rows hist_player_inj has (day, team, acquired,
+# relinquished, notes), so build_episodes() opens, merges, censors and closes NBA episodes by the same rules:
+#   out row  = the first game he missed while listed Out (or Doubtful / Questionable and he didn't play), and
+#              again whenever the stated reason changes (same region -> same episode, else concurrent).
+#              Tagged (DTD) when any report had him Questionable / Doubtful for that first game: the
+#              closest thing to prosportstransactions' day-to-day tag (the final report mostly says Out)
+#   in row   = the first later team game, with that day's report on file and his team's list submitted, where
+#              he isn't listed as out and didn't play (healthy, DNP-CD), confirmed by a box score within
+#              NBA_CLEAR_CONFIRM_DAYS; or a game where he's listed Available / Probable and didn't play
+#   box score = he played: build_episodes() closes the episode there, as for prosports
+# G League rows (two-way, assignment) are not absences and are skipped.
+
+NBA_ABSENT = {'Out', 'Doubtful', 'Questionable'}
+NBA_CLEAR = {'Available', 'Probable'}
+NBA_SKIP = re.compile(r'^\s*(?:g league\b|not yet submitted)', re.I)
+NBA_CLEAR_CONFIRM_DAYS = 21
+NBA_RETURN_NOTE = 'returned to lineup (injury report)'      # matches ACTIVATION
+# 'Return to Competition Reconditioning' follows an absence (mostly health-and-safety protocols, 2021-22): it is the
+# tail of the open episode, not a new reason, so it never censors one as concurrent
+NBA_CONTINUES = re.compile(r'reconditioning', re.I)
+NBA_TEAM_FIX = {'LA Clippers': 'Los Angeles Clippers'}
+
+
+def nba_note(reason):
+    """'Injury/Illness - Right ACL Repair / Surgery' -> 'Right ACL Repair Surgery'. The report's ' / ' joins
+    synonyms (Contusion / Bone Bruise, Repair / Surgery), not two injuries, and the regex reads a '/' as
+    several; a ',' still marks real multiple injuries. The 2021-25 reports also print 'Ankle; Sprain'.
+    No reason given ('-') -> 'undisclosed injury'."""
+    s = re.sub(r'^\s*injury/illness\s*-\s*', '', str(reason or ''), flags=re.I)
+    s = re.sub(r'\s*/\s*', ' ', s.replace(';', ' '))
+    s = re.sub(r'\s+', ' ', s).strip(' -')
+    return s or 'undisclosed injury'
+
+
+def nba_name(s):
+    """'Holmes II, DaRon' -> 'DaRon Holmes II' (the report prints Last, First)."""
+    s = re.sub(r'\s+', ' ', str(s or '')).strip()
+    if ',' in s:
+        last, first = s.split(',', 1)
+        s = f'{first.strip()} {last.strip()}'
+    return s
+
+
+def nba_team_code(full):
+    """'Denver Nuggets' -> 'Team.DENVER_NUGGETS', the box scores' spelling."""
+    full = NBA_TEAM_FIX.get(full, full or '')
+    return 'Team.' + re.sub(r'[^A-Z0-9]+', '_', full.upper()).strip('_')
+
+
+def nba_nickname(full):
+    """'Portland Trail Blazers' -> 'Blazers', the way hist_player_inj names teams."""
+    return str(full or '').split()[-1] if full else ''
+
+
+def load_nba(connection):
+    cur = connection.cursor()
+    rep = fetch(cur, 'SELECT report_ts, game_date, team, player_name, current_status, reason '
+                     'FROM basketball.raw_nba_injury_history WHERE game_date IS NOT NULL')
+    team_games = fetch(cur, "SELECT DISTINCT team, date FROM basketball.historical_player_data "
+                            "WHERE seconds_played > 0 AND date >= '2021-10-01'")
+    cur.close()
+    rep['report_ts'] = pd.to_datetime(rep['report_ts'])
+    rep['game_date'] = pd.to_datetime(rep['game_date'])
+    for c in ['team', 'player_name', 'current_status', 'reason']:
+        rep[c] = rep[c].fillna('').astype(str).str.strip()
+    team_games['date'] = pd.to_datetime(team_games['date'])
+    return rep, team_games
+
+
+def nba_events(rep, games, team_games, births):
+    """raw_nba_injury_history -> (hist-like event rows, slug_map, last report day)."""
+    rep = rep.copy()
+    rep['report_day'] = rep['report_ts'].dt.normalize()
+    rep['code'] = rep['team'].map(nba_team_code)
+    # a team game counts as "reported" when that day's last report is on file and the team had submitted
+    same = rep[rep['report_day'] == rep['game_date']]
+    same = same[same['report_ts'] == same.groupby('game_date')['report_ts'].transform('max')]
+    reported_days = set(same['game_date'])
+    not_filed = set(zip(same.loc[same['reason'].str.upper() == 'NOT YET SUBMITTED', 'code'],
+                        same.loc[same['reason'].str.upper() == 'NOT YET SUBMITTED', 'game_date']))
+
+    p = rep[rep['player_name'] != ''].copy()
+    p['raw'] = p['player_name'].map(nba_name)
+    # day-to-day = some report (usually the night before) had him Questionable / Doubtful for that game
+    gtd = set(zip(p.loc[p['current_status'].isin(['Questionable', 'Doubtful']), 'raw'],
+                  p.loc[p['current_status'].isin(['Questionable', 'Doubtful']), 'game_date']))
+    p = p.sort_values('report_ts').drop_duplicates(['raw', 'game_date'], keep='last')   # final status per game
+    p['note'] = p['reason'].map(nba_note)
+    p['skip'] = p['reason'].str.contains(NBA_SKIP)
+    slug_map = map_players(pd.DataFrame({'day': p['game_date'], 'relinquished': p['raw'], 'acquired': ''}),
+                           games, births)
+    p['slug'] = p['raw'].map(slug_map)
+
+    played = set(zip(games['slug'], games['date'].dt.normalize()))
+    game_days = {s: np.array(sorted(g['date'].dt.normalize().unique()), dtype='datetime64[ns]')
+                 for s, g in games.groupby('slug')}
+    team_days = {t: np.array(sorted(g['date'].unique()), dtype='datetime64[ns]')
+                 for t, g in team_games.groupby('team')}
+    confirm = np.timedelta64(NBA_CLEAR_CONFIRM_DAYS, 'D')
+
+    def plays_soon(slug, d):
+        gd = game_days.get(slug)
+        if gd is None:
+            return False
+        i = np.searchsorted(gd, np.datetime64(d), side='right')
+        return i < len(gd) and gd[i] <= np.datetime64(d) + confirm
+
+    rows = []
+
+    def ev(day, team, raw, kind, note):
+        rows.append({'day': day, 'team': nba_nickname(team), 'notes': note,
+                     'acquired': raw if kind == 'in' else '', 'relinquished': raw if kind == 'out' else ''})
+
+    for raw, g in p.sort_values('game_date').groupby('raw', sort=False):
+        slug = g['slug'].iloc[0] if isinstance(g['slug'].iloc[0], str) else None
+        listed = set(g['game_date'])
+        run = None                                   # {'code', 'team', 'last', 'note'} while he's out
+
+        def scan(run, before):
+            """His team's games after the last out game and before `before`, where he isn't listed:
+            'played' (box score closes it), a cleared date, or None (still out / can't tell)."""
+            td = team_days.get(run['code'])
+            if td is None:
+                return None
+            lo = np.searchsorted(td, np.datetime64(run['last']), side='right')
+            hi = len(td) if before is None else np.searchsorted(td, np.datetime64(before), side='left')
+            for t in td[lo:hi]:
+                t = pd.Timestamp(t)
+                if t in listed:
+                    continue
+                if slug is not None and (slug, t) in played:
+                    return 'played'
+                if (t in reported_days and (run['code'], t) not in not_filed and slug is not None
+                        and plays_soon(slug, t)):
+                    return t
+            return None
+
+        for r in g.itertuples():
+            d = r.game_date
+            if run is not None:
+                hit = scan(run, d)
+                if isinstance(hit, pd.Timestamp):
+                    ev(hit, run['team'], raw, 'in', NBA_RETURN_NOTE)
+                    run = None
+                elif hit == 'played':
+                    run = None
+            if r.skip:
+                continue
+            did_play = slug is not None and (slug, d) in played
+            missed = (r.current_status == 'Out' or (r.current_status in NBA_ABSENT and slug is not None)) and not did_play
+            if missed:
+                if run is not None and NBA_CONTINUES.search(r.note):
+                    run['last'] = d
+                    continue
+                if run is None or r.note != run['note']:
+                    dtd = run is None and (r.current_status != 'Out' or (raw, d) in gtd)
+                    ev(d, r.team, raw, 'out', r.note + (' (DTD)' if dtd else ''))
+                run = {'code': r.code, 'team': r.team, 'last': d, 'note': r.note}
+            elif run is not None:
+                if did_play:
+                    run = None
+                elif r.current_status in NBA_CLEAR:
+                    ev(d, r.team, raw, 'in', NBA_RETURN_NOTE)
+                    run = None
+        if run is not None:
+            hit = scan(run, None)
+            if isinstance(hit, pd.Timestamp):
+                ev(hit, run['team'], raw, 'in', NBA_RETURN_NOTE)
+
+    hist = pd.DataFrame(rows, columns=['day', 'team', 'acquired', 'relinquished', 'notes'])
+    last_report = rep['report_day'].max()
+    return hist.sort_values('day').reset_index(drop=True), slug_map, last_report
 
 
 def box_score_holes(games):
@@ -527,7 +706,7 @@ def finish(episodes, births, data_end):
         nxt = cal.season_bounds(cal.season_of(end))[0] if crossed else None
         bday = births.get(ep['slug'])
         rows.append({
-            'player_key': ep['player_key'], 'start_date': start, 'slug': ep['slug'], 'player_name': ep['player_name'],
+            'player_key': ep['player_key'], 'start_date': start, 'source': ep.get('source', 'prosports'), 'slug': ep['slug'], 'player_name': ep['player_name'],
             'end_date': end, 'start_team': ep['start_team'], 'end_team': ep['end_team'],
             'event': int(ep['event']), 'end_reason': ep['end_reason'],
             'calendar_days': int((end - start).days), 'inseason_days': int(cal.inseason_days(start, end)),
@@ -587,12 +766,12 @@ def py(v):
     return v
 
 
-def write(connection, cycles, cls_rows):
+def write(connection, tables, cls_rows):
+    """tables: {table name: episodes}. Every table and the note labels in one transaction."""
     cur = connection.cursor()
     try:
         cols = ', '.join(f'`{c}`' for c in CLS_COLUMNS)
         marks = ', '.join(['%s'] * len(CLS_COLUMNS))
-        upd = ', '.join(f'`{c}`=VALUES(`{c}`)' for c in CLS_FIELDS + ['source', 'model_version', 'confidence', 'classified_at'])
         # reviewed / manual rows keep their labels; everyone gets fresh counts and audit results
         cur.executemany(
             f'INSERT INTO basketball.injury_note_classification ({cols}) VALUES ({marks}) '
@@ -601,25 +780,29 @@ def write(connection, cycles, cls_rows):
             + ', '.join(f"`{c}`=IF(reviewed=1 OR source='manual', `{c}`, VALUES(`{c}`))"
                         for c in CLS_FIELDS + ['source', 'model_version', 'confidence', 'classified_at']),
             [[py(r.get(c)) for c in CLS_COLUMNS] for r in cls_rows.values()])
-        cur.execute('DELETE FROM basketball.player_injury_cycles;')
         cols = ', '.join(f'`{c}`' for c in CYCLE_COLUMNS)
         marks = ', '.join(['%s'] * len(CYCLE_COLUMNS))
-        data = [[py(v) for v in row] for row in cycles.itertuples(index=False, name=None)]
-        for i in range(0, len(data), 2000):
-            cur.executemany(f'INSERT INTO basketball.player_injury_cycles ({cols}) VALUES ({marks});', data[i:i + 2000])
+        for table, cycles in tables.items():
+            cur.execute(f'DELETE FROM basketball.{table};')
+            data = [[py(v) for v in row] for row in cycles[CYCLE_COLUMNS].itertuples(index=False, name=None)]
+            for i in range(0, len(data), 2000):
+                cur.executemany(f'INSERT INTO basketball.{table} ({cols}) VALUES ({marks});', data[i:i + 2000])
         connection.commit()
     except mysql.errors.ProgrammingError as e:
         connection.rollback()
         if e.errno in (1054, 1146):       # unknown column / table: migration not run
             raise SystemExit('Tables are not migrated yet; nothing was changed. Run '
-                             'sql_files/migrations/2026-11-08_injury_episodes.sql once, then re-run.')
+                             'sql_files/migrations/2026-11-08_injury_episodes.sql and '
+                             '2026-12-29_nba_injury_cycles.sql once, then re-run.')
         raise
     except Exception:
         connection.rollback()
         raise
     finally:
         cur.close()
-    print(f'basketball.player_injury_cycles: {len(cycles)} rows; injury_note_classification: {len(cls_rows)} keys')
+    for table, cycles in tables.items():
+        print(f'basketball.{table}: {len(cycles)} rows')
+    print(f'injury_note_classification: {len(cls_rows)} keys')
 
 
 def summarize(cycles):
@@ -632,8 +815,48 @@ def summarize(cycles):
     print('largest curve groups:', fit.curve_group.value_counts().head(12).to_dict())
 
 
+def episodes_of(source, hist, slug_map, games, holes, data_end, lookup):
+    """Episode dicts from one source, tagged with it."""
+    episodes = build_episodes(hist, slug_map, games, holes, data_end, lookup)
+    for ep in episodes:
+        ep['source'] = source
+        if source == 'nba' and ep['end_reason'] == 'activation':   # the report cleared him, not a transaction
+            ep['end_reason'] = 'report_cleared'
+    return episodes
+
+
+BLEND_CUTOVER = pd.Timestamp('2021-10-19')     # first NBA report on file (raw_nba_injury_history.EARLIEST)
+
+
+def blend(pros_eps, nba_eps, cutover=BLEND_CUTOVER):
+    """player_injury_cycles = prosportstransactions episodes that start before the cutover, NBA-report episodes
+    from it on. A prosports episode still open at the cutover runs to its own end; an NBA episode for the same
+    player that starts inside it is the same absence seen twice, and is dropped."""
+    keep_p = [ep for ep in pros_eps if pd.Timestamp(ep['start_date']) < cutover]
+    spans = {}
+    for ep in keep_p:
+        if pd.Timestamp(ep['end_date']) >= cutover:
+            spans.setdefault(ep['player_key'], []).append((pd.Timestamp(ep['start_date']), pd.Timestamp(ep['end_date'])))
+    keep_n = [ep for ep in nba_eps if pd.Timestamp(ep['start_date']) >= cutover
+              and not any(s <= pd.Timestamp(ep['start_date']) <= e for s, e in spans.get(ep['player_key'], []))]
+    print(f'blend: {len(keep_p)} prosports episodes before {cutover.date()} + {len(keep_n)} NBA-report episodes '
+          f'from it on ({len([e for e in nba_eps if pd.Timestamp(e["start_date"]) >= cutover]) - len(keep_n)} '
+          f'dropped inside a prosports episode open at the cutover)')
+    return keep_p + keep_n
+
+
+def to_cycles(episodes, games, births, data_end):
+    cycles = finish(episodes, births, data_end)
+    cycles['pre_mpg_10'] = pre_minutes(cycles, games)
+    return cycles
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[1])
+    ap.add_argument('--source', choices=['blend', 'prosports', 'nba'], default='blend',
+                    help='blend (default): NBA-report episodes -> nba_player_injury_cycles, and the blend of both '
+                         'sources -> player_injury_cycles; prosports: hist_player_inj only -> player_injury_cycles; '
+                         'nba: the NBA report only -> nba_player_injury_cycles')
     ap.add_argument('--dry-run', action='store_true', help='build and write CSVs to tmp_data/; no DB writes')
     ap.add_argument('--no-llm', action='store_true', help='regex only; keys it cannot read stay pending')
     ap.add_argument('--audit', type=int, default=0, help='Claude labels N regex-classified keys; agreement reported')
@@ -642,17 +865,28 @@ def main():
     connection = mysql.connect(**config)
     try:
         hist, games, births, existing = load(connection)
-        data_end = min(hist['day'].max(), games['date'].max())
-        slug_map = map_players(hist, games, births)
-        mapped = hist['relinquished'].map(slug_map).notna() | hist['acquired'].map(slug_map).notna()
-        print(f'player names mapped to a bbref slug: {sum(v is not None for v in slug_map.values())}/{len(slug_map)} '
-              f'({mapped.mean():.1%} of transaction rows)')
         holes = box_score_holes(games)
         if holes:
             print(f'box-score holes (league-wide, >= {HOLE_MIN_DAYS} in-season days): '
                   f'{len(holes)} days, e.g. {min(holes).date()} .. {max(holes).date()}')
+        sources = {}
+        if args.source in ('prosports', 'blend'):
+            slug_map = map_players(hist, games, births)
+            mapped = hist['relinquished'].map(slug_map).notna() | hist['acquired'].map(slug_map).notna()
+            print(f'prosports: player names mapped to a bbref slug: {sum(v is not None for v in slug_map.values())}'
+                  f'/{len(slug_map)} ({mapped.mean():.1%} of transaction rows)')
+            sources['prosports'] = (hist, slug_map, min(hist['day'].max(), games['date'].max()))
+        if args.source in ('nba', 'blend'):
+            rep, team_games = load_nba(connection)
+            nba_hist, nba_map, last_report = nba_events(rep, games, team_games, births)
+            mapped = nba_hist['relinquished'].map(nba_map).notna() | nba_hist['acquired'].map(nba_map).notna()
+            print(f'NBA report: {rep["report_ts"].dt.normalize().nunique()} report days '
+                  f'{rep["report_ts"].min():%Y-%m-%d} .. {last_report:%Y-%m-%d} -> {len(nba_hist)} events; names mapped '
+                  f'{sum(v is not None for v in nba_map.values())}/{len(nba_map)} ({mapped.mean():.1%} of events)')
+            sources['nba'] = (nba_hist, nba_map, min(last_report, games['date'].max()))
 
-        outs = hist.loc[(hist.relinquished != '') & ~hist.notes.str.contains(SKIP_OUT), 'notes']
+        outs = pd.concat([h.loc[(h.relinquished != '') & ~h.notes.str.contains(SKIP_OUT), 'notes']
+                          for h, _, _ in sources.values()])
         lookup, cls_rows, audit = classify_notes(outs, existing, use_llm=not args.no_llm, audit_n=args.audit)
         src = pd.Series([r['source'] for r in cls_rows.values()]).value_counts().to_dict()
         print(f'note keys: {len(cls_rows)} by source {src}')
@@ -664,18 +898,29 @@ def main():
             audit.to_csv(TMP + 'injury_regex_audit.csv', index=False)
             print(f'  full comparison: {TMP}injury_regex_audit.csv')
 
-        episodes = build_episodes(hist, slug_map, games, holes, data_end, lookup)
-        cycles = finish(episodes, births, data_end)
-        cycles['pre_mpg_10'] = pre_minutes(cycles, games)
-        summarize(cycles)
+        eps = {name: episodes_of(name, h, m, games, holes, end, lookup) for name, (h, m, end) in sources.items()}
+        ends = {name: end for name, (_, _, end) in sources.items()}
+        tables = {}
+        if args.source == 'prosports':
+            tables['player_injury_cycles'] = to_cycles(eps['prosports'], games, births, ends['prosports'])
+        if 'nba' in eps:
+            tables['nba_player_injury_cycles'] = to_cycles(eps['nba'], games, births, ends['nba'])
+        if args.source == 'blend':
+            tables['player_injury_cycles'] = to_cycles(blend(eps['prosports'], eps['nba']), games, births,
+                                                       max(ends.values()))
+        for table, cycles in tables.items():
+            print(f'\n== {table}')
+            summarize(cycles)
 
         if args.dry_run:
             os.makedirs(TMP, exist_ok=True)
-            cycles.to_csv(TMP + 'injury_episodes_dryrun.csv', index=False)
+            for table, cycles in tables.items():
+                cycles.to_csv(TMP + f'{table}_dryrun.csv', index=False)
             pd.DataFrame(list(cls_rows.values()))[CLS_COLUMNS].to_csv(TMP + 'injury_note_classification_dryrun.csv', index=False)
-            print(f'\ndry run: wrote {TMP}injury_episodes_dryrun.csv and injury_note_classification_dryrun.csv')
+            print(f'\ndry run: wrote ' + ', '.join(f'{TMP}{t}_dryrun.csv' for t in tables)
+                  + ' and injury_note_classification_dryrun.csv')
         else:
-            write(connection, cycles, cls_rows)
+            write(connection, tables, cls_rows)
     finally:
         connection.close()
 
