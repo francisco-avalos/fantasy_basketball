@@ -792,18 +792,26 @@ def days_since(since, today):
     return int((today - since).days)
 
 
-def match_group(note):
-    """Taxonomy curve for a note: the pipeline's label if it has seen the note, else the regex
-    guess; then the most specific curve that exists: group, '<region>:other', 'injury:other',
-    'unspecified'."""
-    key = note_key(note)
-    fields = NOTE_LABELS.get(key) or regex_classify(key)[0]
-    group = curve_group(fields) if fields.get('category') else 'unspecified'
+def best_curve(group, injury=None):
+    """Most specific published curve for a curve group: the group, '<region>:other', 'injury:other'
+    (injuries only), then 'unspecified'."""
+    if not group:
+        return DEFAULT_CURVE
     head = group.split(':')[0]
-    for g in [group, f'{head}:other', 'injury:other' if fields.get('category') == 'injury' else None, 'unspecified']:
+    if injury is None:
+        injury = head not in {'illness', 'non_medical', 'not_absence', 'unspecified'}
+    for g in [group, f'{head}:other', 'injury:other' if injury else None, 'unspecified']:
         if g and g in CURVE_N.index:
             return g
     return DEFAULT_CURVE
+
+
+def match_group(note):
+    """Taxonomy curve for a note: the pipeline's label if it has seen the note, else the regex guess."""
+    key = note_key(note)
+    fields = NOTE_LABELS.get(key) or regex_classify(key)[0]
+    group = curve_group(fields) if fields.get('category') else 'unspecified'
+    return best_curve(group, fields.get('category') == 'injury')
 
 _STOP = {'placed', 'on', 'il', 'with', 'out', 'indefinitely', 'dtd', 'the', 'to', 'of', 'and', 'a', 'for',
          'in', 'from', 'day', 'dl', 'up', 'activated', 'transferred', 'status', 'return', 'expected', 'game',
@@ -858,36 +866,23 @@ def name_key(name):
     return ' '.join(t for t in s.split() if t not in {'jr', 'sr', 'ii', 'iii', 'iv'})
 
 
-def _move_keys(cell):
-    """prosportstransactions packs 'Name / Alias' into one cell and prefixes bullets."""
-    if not isinstance(cell, str) or not cell.strip():
-        return set()
-    return {name_key(p.strip(' •')) for p in cell.split('/') if p.strip(' •')}
+# Open injury episodes (shared/data_imports.injury_open_qry), by slug and by name. Roster names map to slugs
+# through SLUG_OF (forecast_roster, nightly); the name lookup covers a pickup made since the last run.
+_OPEN = _extra.get('injury_open_df', pd.DataFrame())
+OPEN_EPISODE, OPEN_BY_NAME = {}, {}
+for _r in ([] if _OPEN.empty else _OPEN.sort_values('start_date').to_dict('records')):
+    _raw = _r['all_notes'] if isinstance(_r['all_notes'], str) else _r['first_note']
+    _notes = [s.strip() for s in _raw.split('|') if s.strip()] if isinstance(_raw, str) else []
+    _ep = {'since': pd.Timestamp(_r['start_date']), 'note': _notes[-1] if _notes else None,
+           'group': _r['curve_group'] if isinstance(_r['curve_group'], str) else None}
+    OPEN_EPISODE[_r['slug']] = _ep
+    OPEN_BY_NAME[name_key(_r['player_name'])] = _ep
 
 
-MOVES = _extra['injury_moves_df'].copy()
-if not MOVES.empty:
-    MOVES['day'] = pd.to_datetime(MOVES['day'])
-    MOVES['acq_keys'] = MOVES['acquired'].map(_move_keys)
-    MOVES['rel_keys'] = MOVES['relinquished'].map(_move_keys)
-
-
-def current_injury(name):
-    """This season's open injury stint for a player from the transaction log:
-    {'since', 'note'} if his latest move was being ruled out / placed on IL."""
-    if MOVES.empty:
-        return None
-    key = name_key(name)
-    rel = MOVES[MOVES['rel_keys'].map(lambda k: key in k)]
-    if rel.empty:
-        return None
-    acq = MOVES[MOVES['acq_keys'].map(lambda k: key in k)]
-    if not acq.empty:
-        rel = rel[rel['day'] > acq['day'].max()]
-        if rel.empty:
-            return None
-    rel = rel.sort_values('day')
-    return {'since': rel['day'].iloc[0], 'note': rel['notes'].iloc[-1]}
+def current_injury(name, league):
+    """The player's open injury episode, {'since', 'note', 'group'}, or None. The note is the latest one."""
+    slug = SLUG_OF.get((str(league).lower(), name))
+    return OPEN_EPISODE.get(slug) if slug else OPEN_BY_NAME.get(name_key(name))
 
 
 def out_players(league):
@@ -897,24 +892,23 @@ def out_players(league):
     st = STATUS.get(league)
     has_status = st is not None and 'injury_status' in st and st['injury_status'].notna().any()
     if has_status:
-        source = f'Status from {league} · injury details from prosportstransactions'
-        flagged = [(n, str(s).upper()) for n, s in zip(st['name'], st['injury_status'].fillna(''))
-                   if str(s).upper() not in HEALTHY]
+        source = f'Status from {league} · injury details from the NBA injury report'
+        flagged = [(n, str(s).upper()) for n, s in zip(st['name'], st['injury_status'].fillna('')) if str(s).upper() not in HEALTHY]
     else:
-        source = ('Status from prosportstransactions moves (run the injury_status migration and '
+        source = ('Status from the NBA injury report (run the injury_status migration and '
                   'pipeline.my_team_stats for ESPN / Yahoo status)')
-        flagged = [(n, 'OUT') for n in ROSTER.get(league, []) if current_injury(n)]
+        flagged = [(n, 'OUT') for n in ROSTER.get(league, []) if current_injury(n, league)]
     today = pd.Timestamp(dt.date.today())
     players = []
     for n, status in flagged:
-        inj = current_injury(n)
-        days_out = days_since(inj['since'], today) if inj else None
-        curve = match_curve(inj['note']) if inj else DEFAULT_CURVE
+        inj = current_injury(n, league)
+        days_out = max(0, days_since(inj['since'], today)) if inj else None
+        curve = ((best_curve(inj['group']) if GROUP_CURVES and inj['group'] else match_curve(inj['note'])) if inj else DEFAULT_CURVE)
         own = PLAYER_CURVE.get(SLUG_OF.get((str(league).lower(), n))) if GROUP_CURVES else None
         since = inj['since'] if inj else None
         if own is not None:                       # the episode the per-player curve was fitted on
             since = own['start']
-            days_out = days_since(since, today)
+            days_out = max(0, days_since(since, today))
             if own['group'] in CURVE_N.index:
                 curve = own['group']
         back_7 = None
@@ -1051,7 +1045,7 @@ def out_list(league, selected=None):
         items.append(html.Button([
             html.Div([html.Span(p['name'], className='tp-out-name'),
                       html.Span(p['status'], className='tp-badge')], className='tp-out-head'),
-            html.Div(p['note'] or 'No injury note found this season · showing the generic curve', className='tp-out-note'),
+            html.Div(p['note'] or 'Not on the NBA injury report yet · showing the generic curve', className='tp-out-note'),
             html.Div(' · '.join(meta), className='tp-out-meta'),
             html.Div(f"Curve: {curve_label(p['curve'])}" + (' · fitted to this injury' if p['own'] is not None else ''),
                      className='tp-out-curve'),
