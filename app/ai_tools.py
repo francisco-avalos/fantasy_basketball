@@ -112,7 +112,7 @@ def screen_free_agents(league, categories, injured='No', top_n=20, exclude=None)
         rows.append(row)
     rows.sort(key=lambda r: (r['avg_fit'] == '-', 0 if r['avg_fit'] == '-' else -r['avg_fit']))
     note = ('\nNote: this Yahoo pool is every player not on the user\'s own roster, so some may already be '
-            'on another team. Tell the user to check availability.') if league == 'Yahoo' else ''
+            'on another team.') if league == 'Yahoo' else ''
     return f'{league} free agents | categories {categories} | injured: {injured}{note}\n' + _table(rows)
 
 

@@ -13,6 +13,7 @@ import anthropic
 # ── Anthropic client (key read from env) ──────────────────────────────────────
 
 client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+AI_EFFORT = os.environ.get('AI_EFFORT')
 MODEL  = "claude-haiku-5-5"
 
 
@@ -49,8 +50,9 @@ def ask_ai(user_message, context, chat_history=None, tools=None, run_tool=None):
             timeout=max(1, deadline - time.monotonic()), max_retries=0
         ).messages.create(
             model=MODEL,
-            max_tokens=5000,                   # thinking counts toward this cap
-            output_config={"effort": "low"},   # Haiku 5.5 defaults to "medium"
+            max_tokens=10000,                   # thinking counts toward this cap
+            output_config={"effort": AI_EFFORT},   # Haiku 5.5 defaults to "medium"
+            cache_control={"type": "ephemeral"},
             system=system,
             messages=messages,
             **options,
@@ -62,7 +64,9 @@ def ask_ai(user_message, context, chat_history=None, tools=None, run_tool=None):
             {"type": "tool_result", "tool_use_id": b.id, **run_tool(b.name, b.input)}
             for b in response.content if b.type == "tool_use"
         ]})
-
+    # Below used to eval different ai efforts
+    # print(f"AI reply: {TIME_BUDGET - (deadline - time.monotonic()):.1f}s, rounds {round_no + 1}, "
+    #       f"stop {response.stop_reason}, usage {response.usage}", flush=True)
     if response.stop_reason == "refusal":
         return ("Sorry, I can't help with that request. "
                 "Try rephrasing your question about your team or free agents.")
