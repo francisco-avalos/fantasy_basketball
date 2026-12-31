@@ -7,16 +7,27 @@ import os
 # 000 - CREDENTIALS 
 ####################################################################################################
 
-# prod env 
-sports_db_admin_host=os.environ.get('basketball_host')
-sports_db_admin_db=os.environ.get('basketball_db')
-sports_db_admin_user=os.environ.get('basketball_user')
-sports_db_admin_pw=os.environ.get('basketball_pw')
-sports_db_admin_port=os.environ.get('basketball_port')
+
+
+# 'Prod env' or 'Dev env'
+sports_db_admin_host=os.environ.get('basketball_host') or os.environ.get('sports_db_admin_host')
+sports_db_admin_db=os.environ.get('basketball_db') or os.environ.get('sports_db_admin_db')
+sports_db_admin_user=os.environ.get('basketball_user') or os.environ.get('sports_db_admin_user')
+sports_db_admin_pw=os.environ.get('basketball_pw') or os.environ.get('sports_db_admin_pw')
+sports_db_admin_port=os.environ.get('basketball_port') or os.environ.get('sports_db_admin_port')
+
+
 
 season_start=os.environ.get('season_start')
 season_end=os.environ.get('season_end')
 
+
+# # prod env 
+# sports_db_admin_host=os.environ.get('basketball_host')
+# sports_db_admin_db=os.environ.get('basketball_db')
+# sports_db_admin_user=os.environ.get('basketball_user')
+# sports_db_admin_pw=os.environ.get('basketball_pw')
+# sports_db_admin_port=os.environ.get('basketball_port')
 
 
 # # dev env
